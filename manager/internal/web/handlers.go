@@ -30,21 +30,23 @@ var files embed.FS
 var pages = template.Must(template.ParseFS(files, "templates/*.html"))
 
 type Server struct {
-	Accounts       *accounts.Service
-	Admin          string
-	PasswordHash   []byte
-	Preview        bool
-	ActiveSettings store.VPNSettings
-	RequestRestart func()
-	sessionMu      sync.Mutex
-	sessions       map[string]time.Time
-	loginMu        sync.Mutex
-	nextLogin      time.Time
+	Accounts           *accounts.Service
+	Admin              string
+	PasswordHash       []byte
+	Preview            bool
+	ActiveSettings     store.VPNSettings
+	ActivePreferredIPs map[string]string
+	RequestRestart     func()
+	sessionMu          sync.Mutex
+	sessions           map[string]time.Time
+	loginMu            sync.Mutex
+	nextLogin          time.Time
 }
 
 type row struct {
 	store.Account
-	Connections int
+	Connections        int
+	PreferredIPPending bool
 }
 
 type page struct {
@@ -106,9 +108,15 @@ func (s *Server) vpnSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "读取 VPN 设置失败", http.StatusInternalServerError)
 		return
 	}
+	preferred, err := s.Accounts.Store.PreferredIPs(ctx)
+	if err != nil {
+		log.Printf("读取优先 VPN IP: %v", err)
+		http.Error(w, "读取优先 VPN IP 失败", http.StatusInternalServerError)
+		return
+	}
 	render(w, "dashboard.html", page{
 		Admin: s.Admin, Preview: s.Preview, Tab: "settings",
-		Settings: values, SettingsPending: !maps.Equal(values, s.ActiveSettings),
+		Settings: values, SettingsPending: !maps.Equal(values, s.ActiveSettings) || !maps.Equal(preferred, s.ActivePreferredIPs),
 		CanRestart: s.RequestRestart != nil,
 		DNSRows:    strings.Split(values["VPN_DNS"], ","),
 	})
@@ -123,7 +131,13 @@ func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "读取 VPN 设置失败", http.StatusInternalServerError)
 		return
 	}
-	if maps.Equal(values, s.ActiveSettings) {
+	preferred, err := s.Accounts.Store.PreferredIPs(ctx)
+	if err != nil {
+		log.Printf("读取优先 VPN IP: %v", err)
+		http.Error(w, "读取优先 VPN IP 失败", http.StatusInternalServerError)
+		return
+	}
+	if maps.Equal(values, s.ActiveSettings) && maps.Equal(preferred, s.ActivePreferredIPs) {
 		http.Error(w, "没有待应用的 VPN 设置", http.StatusConflict)
 		return
 	}
@@ -168,9 +182,11 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	if err := s.Accounts.Store.SaveVPNSettings(ctx, values); err != nil {
-		log.Printf("保存 VPN 设置: %v", err)
-		http.Error(w, "保存 VPN 设置失败", http.StatusInternalServerError)
+	if err := s.Accounts.SaveVPNSettings(ctx, values); err != nil {
+		render(w, "dashboard.html", page{
+			Admin: s.Admin, Preview: s.Preview, Tab: "settings", Error: err.Error(),
+			Settings: input, DNSRows: dnsRows,
+		})
 		return
 	}
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
@@ -334,7 +350,10 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request, problem string, up
 	data.Sessions = sessions
 	counts := connectionCounts(sessions)
 	for _, item := range items {
-		data.Rows = append(data.Rows, row{item, counts[strings.ToLower(item.Name)]})
+		data.Rows = append(data.Rows, row{
+			Account: item, Connections: counts[strings.ToLower(item.Name)],
+			PreferredIPPending: item.PreferredIP != s.ActivePreferredIPs[item.Name],
+		})
 		if item.Enabled {
 			data.Enabled++
 		}
@@ -352,7 +371,11 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request) {
 	action := r.PostForm.Get("action")
 	username := r.PostForm.Get("username")
 	var err error
-	if action == "limits" {
+	if action == "connection-settings" {
+		if !r.PostForm.Has("preferred_ip") {
+			http.Error(w, "缺少优先IP字段", http.StatusBadRequest)
+			return
+		}
 		values := make([]int, 0, 3)
 		for _, key := range []string{"max_sessions", "upload_mbps", "download_mbps"} {
 			value, parseErr := strconv.Atoi(r.PostForm.Get(key))
@@ -362,9 +385,14 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request) {
 			}
 			values = append(values, value)
 		}
-		err = s.Accounts.SetLimits(ctx, username, store.Limits{
+		var ipChanged bool
+		ipChanged, err = s.Accounts.SetConnectionSettings(ctx, username, store.Limits{
 			MaxSessions: values[0], UploadMbps: values[1], DownloadMbps: values[2],
-		})
+		}, r.PostForm.Get("preferred_ip"))
+		if err == nil && ipChanged {
+			http.Redirect(w, r, "/settings", http.StatusSeeOther)
+			return
+		}
 	} else {
 		err = s.Accounts.Change(ctx, action, username, r.PostForm.Get("password"))
 	}

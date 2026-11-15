@@ -4,11 +4,20 @@ generate_swanctl_config() (
     # Restrict the file from creation, including the interval before chmod.
     umask 077
     local output="$1"
+    local -n config="$2"
     local updown=''
+    local pool_names='vpn-pool'
+    local pool_sections
     if [[ "${5:-file}" == managed ]]; then
         updown='updown = /usr/local/bin/ikev2-manager hook child'
+        pool_names="${config[pool_names]:?缺少管理模式的地址池名称}"
+        pool_sections="${config[pool_sections]:?缺少管理模式的地址池配置}"
+    else
+        pool_sections="    vpn-pool {
+        addrs = ${config[pool]}
+        dns = ${config[dns]}
+    }"
     fi
-    local -n config="$2"
     cat > "$output" <<EOF
 connections {
     ikev2-mschapv2 {
@@ -29,7 +38,7 @@ connections {
         # after rekeying. Let the Windows client initiate IKE SA rekeying instead.
         rekey_time = 0
 
-        pools = vpn-pool
+        pools = $pool_names
 
         # Prefer AES-128/SHA-256 as a conservative software-crypto baseline.
         # GCM is an alternative, not a measured speed winner on CPUs without AES-NI.
@@ -68,10 +77,7 @@ connections {
 }
 
 pools {
-    vpn-pool {
-        addrs = ${config[pool]}
-        dns = ${config[dns]}
-    }
+$pool_sections
 }
 EOF
 

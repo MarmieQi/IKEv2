@@ -7,10 +7,11 @@ for (const button of document.querySelectorAll('[data-open]')) {
       dialog.querySelector('[data-account-label]').textContent = button.dataset.account;
       form.elements.username.value = button.dataset.account;
     }
-    if (button.dataset.maxSessions !== undefined) {
-      form.elements.max_sessions.value = button.dataset.maxSessions;
-      form.elements.upload_mbps.value = button.dataset.uploadMbps;
-      form.elements.download_mbps.value = button.dataset.downloadMbps;
+    for (const [field, key] of Object.entries({
+      max_sessions: 'maxSessions', upload_mbps: 'uploadMbps',
+      download_mbps: 'downloadMbps', preferred_ip: 'preferredIp',
+    })) {
+      if (button.dataset[key] !== undefined) form.elements[field].value = button.dataset[key];
     }
     dialog.showModal();
   });

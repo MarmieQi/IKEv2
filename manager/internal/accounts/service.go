@@ -12,9 +12,75 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/crypto/md4"
+	"ikev2/manager/internal/settings"
 	"ikev2/manager/internal/store"
 	"ikev2/manager/internal/vpn"
 )
+
+func (s *Service) SetConnectionSettings(ctx context.Context, name string, limits store.Limits, address string) (bool, error) {
+	if limits.MaxSessions < 0 || limits.MaxSessions > 65535 ||
+		limits.UploadMbps < 0 || limits.UploadMbps > 10000 ||
+		limits.DownloadMbps < 0 || limits.DownloadMbps > 10000 {
+		return false, errors.New("共享数须在 0–65535 之间，速率须在 0–10000 Mbps 之间")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	account, err := s.Store.Account(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	address = strings.TrimSpace(address)
+	ipChanged := address != account.PreferredIP
+	if ipChanged {
+		if err := s.validatePreferredIP(ctx, account.Name, address); err != nil {
+			return false, err
+		}
+	}
+	limitsChanged := limits != account.Limits
+	account.Limits, account.PreferredIP = limits, address
+	if limitsChanged || ipChanged {
+		if err := s.Store.SaveConnectionSettings(ctx, account, limitsChanged, ipChanged); err != nil {
+			return false, err
+		}
+	}
+	if limitsChanged || account.Pending {
+		if err := s.apply(ctx, account); err != nil {
+			return ipChanged, err
+		}
+	}
+	return ipChanged, nil
+}
+
+func (s *Service) validatePreferredIP(ctx context.Context, name, address string) error {
+	values, err := s.Store.VPNSettings(ctx)
+	if err != nil {
+		return err
+	}
+	preferred, err := s.Store.PreferredIPs(ctx)
+	if err != nil {
+		return err
+	}
+	if address == "" {
+		delete(preferred, name)
+	} else {
+		preferred[name] = address
+	}
+	_, _, err = settings.PoolConfig(settings.Pool(values), "", preferred)
+	return err
+}
+
+func (s *Service) SaveVPNSettings(ctx context.Context, values store.VPNSettings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	preferred, err := s.Store.PreferredIPs(ctx)
+	if err != nil {
+		return err
+	}
+	if _, _, err := settings.PoolConfig(settings.Pool(values), "", preferred); err != nil {
+		return err
+	}
+	return s.Store.SaveVPNSettings(ctx, values)
+}
 
 var validName = regexp.MustCompile("^[a-zA-Z0-9_.@-]+$")
 
@@ -106,23 +172,4 @@ func (s *Service) apply(ctx context.Context, account store.Account) error {
 		return fmt.Errorf("已保存 %s，但 VPN 应用失败: %w", account.Name, err)
 	}
 	return s.Store.Applied(ctx, account.Name)
-}
-
-func (s *Service) SetLimits(ctx context.Context, name string, limits store.Limits) error {
-	if limits.MaxSessions < 0 || limits.MaxSessions > 65535 ||
-		limits.UploadMbps < 0 || limits.UploadMbps > 10000 ||
-		limits.DownloadMbps < 0 || limits.DownloadMbps > 10000 {
-		return errors.New("共享数须在 0–65535 之间，速率须在 0–10000 Mbps 之间")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	account, err := s.Store.Account(ctx, name)
-	if err != nil {
-		return err
-	}
-	account.Limits = limits
-	if err := s.Store.Update(ctx, account); err != nil {
-		return err
-	}
-	return s.apply(ctx, account)
 }

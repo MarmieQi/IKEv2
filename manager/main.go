@@ -41,6 +41,23 @@ func run(args []string) error {
 	if len(args) == 2 && args[0] == "hook" {
 		return policy.Hook(args[1])
 	}
+	if len(args) == 3 && args[0] == "pool-config" {
+		db, err := store.Open(database)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		preferred, err := db.PreferredIPs(ctx)
+		if err != nil {
+			return err
+		}
+		names, config, err := settings.PoolConfig(args[1], args[2], preferred)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s\n%s", names, config)
+		return nil
+	}
 	check := len(args) == 2 && args[0] == "check"
 	if !check && !(len(args) == 3 && args[0] == "serve") {
 		return errors.New("用法: ikev2-manager check <.env 路径> | serve <地址池> <启动配置> | preview")
@@ -88,9 +105,14 @@ func run(args []string) error {
 	if err := service.LoadAtStartup(ctx, items); err != nil {
 		return err
 	}
+	preferred, err := db.PreferredIPs(ctx)
+	if err != nil {
+		return err
+	}
 	return serve(&web.Server{
 		Accounts: service, Admin: admin, PasswordHash: password,
-		ActiveSettings: settings.Decode(strings.Split(args[2], "\n")),
+		ActiveSettings:     settings.Decode(strings.Split(args[2], "\n")),
+		ActivePreferredIPs: preferred,
 	})
 }
 

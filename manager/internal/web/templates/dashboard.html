@@ -42,12 +42,12 @@
           <thead><tr><th>用户名</th><th>状态</th><th>在线连接</th><th class="actions">操作</th></tr></thead>
           <tbody>{{range .Rows}}
           <tr>
-            <td><strong>{{.Name}}</strong></td>
+            <td><strong>{{.Name}}</strong>{{if .PreferredIP}}<br><small>优先IP {{.PreferredIP}}</small>{{end}}{{if .PreferredIPPending}}<br><a href="/settings">优先IP 待重启</a>{{end}}</td>
             <td data-label="状态">{{if .Pending}}<span class="pill waiting"><i></i>待生效</span>{{else if .Enabled}}<span class="pill active"><i></i>已启用</span>{{else}}<span class="pill"><i></i>已禁用</span>{{end}}</td>
             <td data-label="在线连接"><span class="number"><span data-connection-account="{{.Name}}">{{if $.SessionError}}—{{else}}{{.Connections}}{{end}}</span>{{if .MaxSessions}} / {{.MaxSessions}}{{end}}</span></td>
             <td class="actions">
               <button type="button" class="text-button" data-open="reset-dialog" data-account="{{.Name}}">重置密码</button>
-              <button type="button" class="text-button" data-open="limits-dialog" data-account="{{.Name}}" data-max-sessions="{{.MaxSessions}}" data-upload-mbps="{{.UploadMbps}}" data-download-mbps="{{.DownloadMbps}}">连接与限速</button>
+              <button type="button" class="text-button" data-open="connection-dialog" data-account="{{.Name}}" data-max-sessions="{{.MaxSessions}}" data-upload-mbps="{{.UploadMbps}}" data-download-mbps="{{.DownloadMbps}}" data-preferred-ip="{{.PreferredIP}}">连接设置</button>
               {{if .Pending}}<form method="post" action="/accounts"><input type="hidden" name="username" value="{{.Name}}"><button class="text-button" name="action" value="apply">重新应用</button></form>
               {{else if .Enabled}}<button type="button" class="text-button danger-text" data-open="disable-dialog" data-account="{{.Name}}">禁用</button>
               {{else}}<form method="post" action="/accounts"><input type="hidden" name="username" value="{{.Name}}"><button class="text-button" name="action" value="enable">启用</button></form>{{end}}
@@ -72,14 +72,17 @@
           <footer><button class="button" type="button" data-close>取消</button><button class="button primary" name="action" value="reset">保存密码</button></footer>
         </form>
       </dialog>
-      <dialog id="limits-dialog">
+      <dialog id="connection-dialog" aria-labelledby="connection-dialog-title">
+        <h2 id="connection-dialog-title">连接设置</h2><p><strong data-account-label></strong> 的并发数、限速和优先IP。</p>
         <form method="post" action="/accounts">
-          <h2>连接与限速</h2><p>设置 <strong data-account-label></strong> 的账号配额。填写 0 表示不限，同账号的连接共享速率。</p>
+          <p>填写 0 表示不限，同账号的连接共享速率。</p>
           <input type="hidden" name="username">
           <label>共享数<input name="max_sessions" type="number" min="0" max="65535" inputmode="numeric" required autofocus></label>
           <label>上传上限（Mbps）<input name="upload_mbps" type="number" min="0" max="10000" inputmode="numeric" required></label>
           <label>下载上限（Mbps）<input name="download_mbps" type="number" min="0" max="10000" inputmode="numeric" required></label>
-          <footer><button class="button" type="button" data-close>取消</button><button class="button primary" name="action" value="limits">保存配额</button></footer>
+          <label>优先IP<input name="preferred_ip" inputmode="decimal" maxlength="15" autocomplete="off"></label>
+          <p>地址被占用时，新连接使用普通地址池。留空可取消，重启后生效。</p>
+          <footer><button class="button" type="button" data-close>取消</button><button class="button primary" name="action" value="connection-settings">保存</button></footer>
         </form>
       </dialog>
       <dialog id="disable-dialog">

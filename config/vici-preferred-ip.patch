@@ -1,0 +1,115 @@
+--- a/src/libcharon/plugins/vici/vici_attribute.c
++++ b/src/libcharon/plugins/vici/vici_attribute.c
+@@ -122,19 +122,75 @@
+ 	return addr;
+ }
+ 
++/* Reserved pools are keyed by the authenticated account and are not in
++ * the connection's list of shared pools. Call with the provider lock held. */
++static pool_t *preferred_pool(private_vici_attribute_t *this,
++							  identification_t *id)
++{
++	char account[256];
++	char name[sizeof("ikev2-ip-") + 2 * HASH_SIZE_SHA256] = "ikev2-ip-";
++	char *hex = name + sizeof("ikev2-ip-") - 1;
++	uint8_t digest[HASH_SIZE_SHA256];
++	hasher_t *hasher;
++	int i, len;
++	bool hashed;
++
++	len = snprintf(account, sizeof(account), "%Y", id);
++	if (len <= 0 || len >= sizeof(account))
++	{
++		return NULL;
++	}
++	for (i = 0; i < len; i++)
++	{
++		if (account[i] >= 'A' && account[i] <= 'Z')
++		{
++			account[i] += 'a' - 'A';
++		}
++	}
++	hasher = lib->crypto->create_hasher(lib->crypto, HASH_SHA256);
++	if (!hasher)
++	{
++		return NULL;
++	}
++	hashed = hasher->get_hash(hasher, chunk_create(account, len), digest);
++	hasher->destroy(hasher);
++	if (!hashed)
++	{
++		return NULL;
++	}
++	chunk_to_hex(chunk_from_thing(digest), hex, FALSE);
++	return this->pools->get(this->pools, name);
++}
++
+ METHOD(attribute_provider_t, acquire_address, host_t*,
+ 	private_vici_attribute_t *this, linked_list_t *pools, ike_sa_t *ike_sa,
+ 	host_t *requested)
+ {
+ 	identification_t *id;
+-	host_t *addr, *peer;
++	host_t *addr = NULL, *peer;
++	pool_t *preferred;
+ 
+ 	id = ike_sa->get_other_eap_id(ike_sa);
+ 	peer = ike_sa->get_other_host(ike_sa);
+ 
+ 	this->lock->read_lock(this->lock);
+ 
+-	addr = find_addr(this, pools, id, requested, MEM_POOL_EXISTING, peer);
++	preferred = preferred_pool(this, id);
++	if (preferred)
++	{
++		mem_pool_t *vip = preferred->vips;
++
++		/* Only new or offline leases may be assigned to another session. */
++		addr = vip->acquire_address(vip, id, requested, MEM_POOL_NEW, peer);
++		if (!addr && vip->get_offline(vip))
++		{
++			addr = vip->acquire_address(vip, id, requested, MEM_POOL_REASSIGN, peer);
++		}
++	}
++	if (!addr)
++	{
++		addr = find_addr(this, pools, id, requested, MEM_POOL_EXISTING, peer);
++	}
+ 	if (!addr)
+ 	{
+ 		addr = find_addr(this, pools, id, requested, MEM_POOL_NEW, peer);
+@@ -163,6 +219,12 @@
+ 
+ 	this->lock->read_lock(this->lock);
+ 
++	pool = preferred_pool(this, id);
++	if (pool && pool->vips->release_address(pool->vips, address, id))
++	{
++		this->lock->unlock(this->lock);
++		return TRUE;
++	}
+ 	enumerator = pools->create_enumerator(pools);
+ 	while (enumerator->enumerate(enumerator, &name))
+ 	{
+@@ -287,6 +349,11 @@
+ 
+ 	this->lock->read_lock(this->lock);
+ 
++	pool = preferred_pool(this, ike_sa->get_other_eap_id(ike_sa));
++	if (pool && have_vips_from_pool(pool->vips, vips))
++	{
++		data->list->insert_last(data->list, pool);
++	}
+ 	enumerator = pools->create_enumerator(pools);
+ 	while (enumerator->enumerate(enumerator, &name))
+ 	{
+--- a/src/libcharon/plugins/vici/vici_plugin.c
++++ b/src/libcharon/plugins/vici/vici_plugin.c
+@@ -174,6 +174,7 @@
+ 	static plugin_feature_t f[] = {
+ 		PLUGIN_CALLBACK((plugin_feature_callback_t)register_vici, NULL),
+ 			PLUGIN_PROVIDE(CUSTOM, "vici"),
++			PLUGIN_DEPENDS(HASHER, HASH_SHA256),
+ 				PLUGIN_SDEPEND(CUSTOM, "counters"),
+ 	};
+ 	*features = f;

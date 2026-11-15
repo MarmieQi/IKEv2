@@ -7,16 +7,20 @@ RUN go mod download
 COPY manager/ ./
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /ikev2-manager .
 
-FROM debian:12-slim AS ext-auth-build
+FROM debian:12-slim AS strongswan-build
 WORKDIR /build
+COPY config/vici-preferred-ip.patch ./
 RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
-    && apt-get install -y --no-install-recommends build-essential dpkg-dev pkg-config \
+    && apt-get install -y --no-install-recommends build-essential dpkg-dev pkg-config patch \
     && apt-get source strongswan \
     && cd strongswan-* \
-    && ./configure --disable-defaults --enable-ext-auth \
+    && patch -p1 --fuzz=0 < ../vici-preferred-ip.patch \
+    && ./configure --sysconfdir=/etc --disable-defaults --enable-ext-auth --enable-vici \
     && make -C src/libcharon/plugins/ext_auth \
-    && cp src/libcharon/plugins/ext_auth/.libs/libstrongswan-ext-auth.so /libstrongswan-ext-auth.so
+    && make -C src/libcharon/plugins/vici libstrongswan-vici.la \
+    && cp src/libcharon/plugins/ext_auth/.libs/libstrongswan-ext-auth.so \
+          src/libcharon/plugins/vici/.libs/libstrongswan-vici.so /
 
 FROM debian:12-slim
 
@@ -39,7 +43,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY config/strongswan.conf /etc/strongswan.conf
 COPY --from=manager-build /ikev2-manager /usr/local/bin/ikev2-manager
-COPY --from=ext-auth-build /libstrongswan-ext-auth.so /usr/lib/ipsec/plugins/
+COPY --from=strongswan-build /libstrongswan-ext-auth.so /libstrongswan-vici.so /usr/lib/ipsec/plugins/
 COPY scripts/start.sh /start.sh
 COPY scripts/lib/ /usr/local/lib/ikev2/
 COPY tests/strongswan-config.sh /tmp/ikev2-test-strongswan-config.sh

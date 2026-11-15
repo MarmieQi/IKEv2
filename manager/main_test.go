@@ -96,6 +96,46 @@ func TestManagedAccounts(t *testing.T) {
 	if response := send("POST", "/settings/restart", nil, cookie); response.Code != http.StatusConflict || restarts != 0 {
 		t.Fatal("restart must require pending settings")
 	}
+	preferred := url.Values{
+		"action": {"connection-settings"}, "username": {"OLD"}, "preferred_ip": {"10.66.0.10"},
+		"max_sessions": {"2"}, "upload_mbps": {"10"}, "download_mbps": {"20"},
+	}
+	if response := send("POST", "/accounts", preferred, cookie); response.Code != 303 || response.Header().Get("Location") != "/settings" {
+		t.Fatal("saving a preferred IP should redirect to VPN settings")
+	}
+	if response := send("GET", "/settings", nil, cookie); !strings.Contains(response.Body.String(), "重启并应用") {
+		t.Fatal("a preferred IP edit should mark settings for restart")
+	}
+	connection, err := db.Account(ctx, "old")
+	if err != nil || connection.Limits != (store.Limits{MaxSessions: 2, UploadMbps: 10, DownloadMbps: 20}) ||
+		connection.PreferredIP != "10.66.0.10" || connection.Pending {
+		t.Fatalf("connection settings were not saved and applied together: %+v, %v", connection, err)
+	}
+	preferred.Del("preferred_ip")
+	if response := send("POST", "/accounts", preferred, cookie); response.Code != http.StatusBadRequest {
+		t.Fatal("an omitted preferred IP field must not clear the reservation")
+	}
+	preferred.Set("preferred_ip", "10.66.0.10")
+	preferred.Set("username", "second")
+	send("POST", "/accounts", preferred, cookie)
+	preferred.Set("preferred_ip", "10.66.0.255")
+	send("POST", "/accounts", preferred, cookie)
+	addresses, err := db.PreferredIPs(ctx)
+	if err != nil || len(addresses) != 1 || addresses["old"] != "10.66.0.10" {
+		t.Fatalf("invalid preferred IP was accepted: %v, %v", addresses, err)
+	}
+	connection, err = db.Account(ctx, "second")
+	if err != nil || connection.Limits != (store.Limits{}) {
+		t.Fatalf("invalid preferred IP allowed a partial quota update: %+v, %v", connection, err)
+	}
+	preferred.Set("username", "old")
+	preferred.Set("preferred_ip", "")
+	if response := send("POST", "/accounts", preferred, cookie); response.Code != 303 {
+		t.Fatal("clearing a preferred IP failed")
+	}
+	if response := send("POST", "/settings/restart", nil, cookie); response.Code != http.StatusConflict || restarts != 0 {
+		t.Fatal("reverting a preferred IP edit should clear the restart notice")
+	}
 	crossSite := httptest.NewRequest("POST", "/accounts", nil)
 	crossSite.Header.Set("Sec-Fetch-Site", "cross-site")
 	crossSite.AddCookie(cookie)

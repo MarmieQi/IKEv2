@@ -45,6 +45,11 @@ case "$ACCOUNT_MODE" in
     *) echo '错误: IKEV2_ACCOUNT_MODE 只能是 file 或 managed' >&2; exit 1 ;;
 esac
 network_config_resolve RAW CONFIG
+if [[ "$ACCOUNT_MODE" == managed ]]; then
+    pool_config="$(ikev2-manager pool-config "${CONFIG[pool]}" "${CONFIG[dns]}")"
+    CONFIG[pool_names]="${pool_config%%$'\n'*}"
+    CONFIG[pool_sections]="${pool_config#*$'\n'}"
+fi
 network_host_validate CONFIG
 PUBLIC_IFACE="$(network_public_iface)"
 CERT_PATH="/ssl/${CONFIG[cert_file]}"
