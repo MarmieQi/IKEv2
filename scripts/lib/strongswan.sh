@@ -22,6 +22,7 @@ connections {
         fragmentation = yes
         mobike = yes
         unique = never
+        dpd_delay = 30s
 
         # Windows behind NAT answers the gateway-initiated IKE SA rekey itself but
         # not the deletion of the old IKE SA that follows, so the session still dies
