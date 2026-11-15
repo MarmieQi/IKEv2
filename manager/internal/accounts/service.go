@@ -153,7 +153,7 @@ func (s *Service) Change(ctx context.Context, action, name, password string) err
 			}
 		case "enable":
 			account.Enabled = true
-		case "disable":
+		case "disable", "delete":
 			account.Enabled = false
 		case "apply":
 			return s.apply(ctx, account)
@@ -163,6 +163,12 @@ func (s *Service) Change(ctx context.Context, action, name, password string) err
 		if err := s.Store.Update(ctx, account); err != nil {
 			return err
 		}
+	}
+	if action == "delete" {
+		if err := s.VPN.Apply(ctx, account); err != nil {
+			return fmt.Errorf("已保存账号 %s 的禁用状态，VPN 撤销失败，请重试删除: %w", account.Name, err)
+		}
+		return s.Store.DeleteAccount(ctx, account.Name)
 	}
 	return s.apply(ctx, account)
 }

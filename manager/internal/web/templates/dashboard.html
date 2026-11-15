@@ -51,6 +51,7 @@
               {{if .Pending}}<form method="post" action="/accounts"><input type="hidden" name="username" value="{{.Name}}"><button class="text-button" name="action" value="apply">重新应用</button></form>
               {{else if .Enabled}}<button type="button" class="text-button danger-text" data-open="disable-dialog" data-account="{{.Name}}">禁用</button>
               {{else}}<form method="post" action="/accounts"><input type="hidden" name="username" value="{{.Name}}"><button class="text-button" name="action" value="enable">启用</button></form>{{end}}
+              <button type="button" class="text-button danger-text" data-open="delete-dialog" data-account="{{.Name}}">删除</button>
             </td>
           </tr>
           {{else}}<tr><td colspan="4" class="empty">还没有 VPN 账号。</td></tr>{{end}}</tbody>
@@ -90,6 +91,14 @@
           <h2>禁用账号</h2><p><strong data-account-label></strong> 将无法登录，当前会话也会断开。</p>
           <input type="hidden" name="username">
           <footer><button class="button" type="button" data-close autofocus>取消</button><button class="button danger" name="action" value="disable">确认禁用</button></footer>
+        </form>
+      </dialog>
+      <dialog id="delete-dialog" aria-labelledby="delete-dialog-title">
+        <form method="post" action="/accounts">
+          <h2 id="delete-dialog-title">删除 VPN 账号</h2>
+          <p>将永久删除 <strong data-account-label></strong> 的账号和设置，并断开它的在线连接。</p>
+          <input type="hidden" name="username">
+          <footer><button class="button" type="button" data-close autofocus>取消</button><button class="button danger" name="action" value="delete">确认删除</button></footer>
         </form>
       </dialog>
       {{else}}

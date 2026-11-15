@@ -370,6 +370,19 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	action := r.PostForm.Get("action")
 	username := r.PostForm.Get("username")
+	activeReservation := false
+	if action == "add" || action == "delete" {
+		for name := range s.ActivePreferredIPs {
+			if strings.EqualFold(name, username) {
+				activeReservation = true
+				break
+			}
+		}
+	}
+	if action == "add" && activeReservation {
+		s.show(w, r, "该用户名仍有已生效的优先IP。若原账号已删除，请先重启并应用，再创建同名账号。", false)
+		return
+	}
 	var err error
 	if action == "connection-settings" {
 		if !r.PostForm.Has("preferred_ip") {
@@ -398,6 +411,10 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.show(w, r, err.Error(), false)
+		return
+	}
+	if action == "delete" && activeReservation {
+		http.Redirect(w, r, "/settings", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/?updated=1", http.StatusSeeOther)

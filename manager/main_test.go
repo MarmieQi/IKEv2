@@ -2,8 +2,9 @@ package main
 
 import (
 	"context"
-
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +18,14 @@ import (
 	"ikev2/manager/internal/vpn"
 	"ikev2/manager/internal/web"
 )
+
+type failingApplyVPN struct {
+	vpn.Gateway
+}
+
+func (failingApplyVPN) Apply(context.Context, store.Account) error {
+	return errors.New("VPN revoke failed")
+}
 
 func TestManagedAccounts(t *testing.T) {
 	ctx := context.Background()
@@ -55,9 +64,11 @@ func TestManagedAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarts := 0
+	activePreferred := map[string]string{}
 	handler := (&web.Server{
 		Accounts: service, Admin: "admin", PasswordHash: hash, ActiveSettings: active,
-		RequestRestart: func() { restarts++ },
+		ActivePreferredIPs: activePreferred,
+		RequestRestart:     func() { restarts++ },
 	}).Handler()
 
 	send := func(method, path string, form url.Values, cookie *http.Cookie) *httptest.ResponseRecorder {
@@ -216,8 +227,35 @@ func TestManagedAccounts(t *testing.T) {
 		!strings.Contains(response.Body.String(), `"traffic":`) {
 		t.Fatal("session refresh must include account details and traffic")
 	}
-	if response := send("POST", "/accounts", url.Values{"action": {"disable"}, "username": {"second"}}, cookie); response.Code != 303 {
-		t.Fatalf("disabling second account failed: %d", response.Code)
+	preferred.Set("username", "second")
+	preferred.Set("preferred_ip", "192.168.0.205")
+	if response := send("POST", "/accounts", preferred, cookie); response.Code != 303 {
+		t.Fatalf("saving the second account's preferred IP failed: %d", response.Code)
+	}
+	activePreferred["second"] = "192.168.0.205"
+	deleteAccount := url.Values{"action": {"delete"}, "username": {"SECOND"}}
+	service.VPN = failingApplyVPN{gateway}
+	if response := send("POST", "/accounts", deleteAccount, cookie); !strings.Contains(response.Body.String(), "VPN revoke failed") {
+		t.Fatalf("failed account revocation was not reported: %d", response.Code)
+	}
+	disabled, err := db.Account(ctx, "second")
+	if err != nil || disabled.Enabled || !disabled.Pending || disabled.PreferredIP != "192.168.0.205" {
+		t.Fatalf("failed revocation must leave a disabled account and its reservation for retry: %+v, %v", disabled, err)
+	}
+	service.VPN = gateway
+	if response := send("POST", "/accounts", deleteAccount, cookie); response.Code != 303 ||
+		response.Header().Get("Location") != "/settings" {
+		t.Fatalf("deleting an online account failed: %d", response.Code)
+	}
+	if _, err := db.Account(ctx, "second"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("deleted account remained in the store: %v", err)
+	}
+	if addresses, err := db.PreferredIPs(ctx); err != nil || len(addresses) != 0 {
+		t.Fatalf("deleted account left a reservation: %v, %v", addresses, err)
+	}
+	recreate := url.Values{"action": {"add"}, "username": {"SECOND"}, "password": {"new-password"}}
+	if response := send("POST", "/accounts", recreate, cookie); !strings.Contains(response.Body.String(), "再创建同名账号") {
+		t.Fatal("a recreated account could inherit the old reservation before restart")
 	}
 	if response := send("GET", "/accounts/connections", nil, cookie); response.Code != http.StatusOK ||
 		strings.TrimSpace(response.Body.String()) != `{"total":0,"counts":{}}` {

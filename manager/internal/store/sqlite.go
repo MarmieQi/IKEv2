@@ -135,3 +135,18 @@ func (s *Store) Applied(ctx context.Context, name string) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE accounts SET pending = 0 WHERE name = ?", name)
 	return err
 }
+
+func (s *Store) DeleteAccount(ctx context.Context, name string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM preferred_ips WHERE name = ?", name); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM accounts WHERE name = ?", name); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
