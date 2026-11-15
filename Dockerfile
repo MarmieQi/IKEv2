@@ -7,22 +7,7 @@ RUN go mod download
 COPY manager/ ./
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /ikev2-manager .
 
-FROM debian:12-slim AS strongswan-build
-WORKDIR /build
-COPY config/vici-preferred-ip.patch ./
-RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends build-essential dpkg-dev pkg-config patch \
-    && apt-get source strongswan \
-    && cd strongswan-* \
-    && patch -p1 --fuzz=0 < ../vici-preferred-ip.patch \
-    && ./configure --sysconfdir=/etc --disable-defaults --enable-ext-auth --enable-vici \
-    && make -C src/libcharon/plugins/ext_auth \
-    && make -C src/libcharon/plugins/vici libstrongswan-vici.la \
-    && cp src/libcharon/plugins/ext_auth/.libs/libstrongswan-ext-auth.so \
-          src/libcharon/plugins/vici/.libs/libstrongswan-vici.so /
-
-FROM debian:12-slim
+FROM debian:12-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     strongswan \
@@ -40,6 +25,26 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssl \
     util-linux \
     && rm -rf /var/lib/apt/lists/*
+
+FROM runtime AS strongswan-build
+WORKDIR /build
+COPY config/vici-preferred-ip.patch ./
+# Debian enables mediation, which changes the layout of charon's IKE_SA interface.
+RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && source_package="$(dpkg-query -W -f='${source:Package}=${source:Version}' strongswan-charon)" \
+    && apt-get install -y --no-install-recommends build-essential dpkg-dev pkg-config patch \
+    && apt-get source "$source_package" \
+    && cd strongswan-* \
+    && patch -p1 --fuzz=0 < ../vici-preferred-ip.patch \
+    && ./configure --sysconfdir=/etc --disable-defaults --enable-ikev1 --enable-ikev2 \
+          --enable-mediation --enable-ext-auth --enable-vici \
+    && make -C src/libcharon/plugins/ext_auth \
+    && make -C src/libcharon/plugins/vici libstrongswan-vici.la \
+    && cp src/libcharon/plugins/ext_auth/.libs/libstrongswan-ext-auth.so \
+          src/libcharon/plugins/vici/.libs/libstrongswan-vici.so /
+
+FROM runtime
 
 COPY config/strongswan.conf /etc/strongswan.conf
 COPY --from=manager-build /ikev2-manager /usr/local/bin/ikev2-manager

@@ -75,6 +75,60 @@ ss -lun | grep -Eq ':4500[[:space:]]' || fail 'NAT-T socket not listening'
 grep -Fxq 'alice:{NT}8846f7eaee8fb117ad06bdd830b7586c' /etc/ikev2/users.txt || fail 'password write-back'
 iptables -C IKEV2_INPUT -p udp -m multiport --dports 500,4500 -j ACCEPT || fail 'IKE ports blocked'
 iptables -t nat -S IKEV2_POSTROUTING | grep -q MASQUERADE || fail 'NAT missing'
+
+# An empty list-sas only tests the VICI socket. Query a real IKE SA with a VIP
+# to exercise the plugin's calls into the daemon. Childless IKE lets both peers
+# share the test namespace without installing competing XFRM states.
+cat >/etc/swanctl/vici-session-test.conf <<'EOF'
+connections {
+    vici-test-server {
+        version = 2
+        childless = force
+        local_addrs = 127.0.0.2
+        remote_addrs = 127.0.0.3
+        pools = vici-test
+        local {
+            auth = psk
+            id = vici-server.example
+        }
+        remote {
+            auth = psk
+            id = vici-client.example
+        }
+    }
+    vici-test-client {
+        version = 2
+        childless = force
+        local_addrs = 127.0.0.3
+        remote_addrs = 127.0.0.2
+        vips = 0.0.0.0
+        local {
+            auth = psk
+            id = vici-client.example
+        }
+        remote {
+            auth = psk
+            id = vici-server.example
+        }
+    }
+}
+pools {
+    vici-test {
+        addrs = 10.91.0.0/29
+    }
+}
+secrets {
+    ike-vici-test {
+        id-server = vici-server.example
+        id-client = vici-client.example
+        secret = disposable-vici-session-test
+    }
+}
+EOF
+timeout 5 swanctl --load-all --file /etc/swanctl/vici-session-test.conf || fail 'VICI test config failed to load'
+timeout 12 swanctl --initiate --ike vici-test-client --timeout 8 || fail 'VICI test session failed to establish'
+timeout 5 swanctl --list-sas --ike vici-test-server > /tmp/ikev2-sas || fail 'VICI failed to list an established session'
+grep -q 'ESTABLISHED' /tmp/ikev2-sas && grep -Fq '10.91.0.1' /tmp/ikev2-sas || fail 'VICI session or virtual IP missing'
 stop_server
 
 for gateway in 192.168.0.3 192.168.0.4 ''; do
