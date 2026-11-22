@@ -1,5 +1,5 @@
 #!/bin/bash
-# Own only the three dedicated chains and explicitly tagged parent jumps.
+# Own only the four dedicated chains and explicitly tagged parent jumps.
 # Contract: firewall_apply CONFIG_MAP PUBLIC_IFACE; firewall_cleanup needs no config.
 FIREWALL_OWNER=ikev2-managed-v1
 
@@ -38,6 +38,7 @@ firewall_cleanup() {
     firewall_cleanup_chain filter INPUT IKEV2_INPUT || status=1
     firewall_cleanup_chain filter FORWARD IKEV2_FORWARD || status=1
     firewall_cleanup_chain nat POSTROUTING IKEV2_POSTROUTING || status=1
+    firewall_cleanup_chain mangle FORWARD IKEV2_MANGLE_FORWARD || status=1
     return "$status"
 }
 
@@ -61,6 +62,7 @@ firewall_build() {
     firewall_create_chain filter IKEV2_INPUT || return 1
     firewall_create_chain filter IKEV2_FORWARD || return 1
     firewall_create_chain nat IKEV2_POSTROUTING || return 1
+    firewall_create_chain mangle IKEV2_MANGLE_FORWARD || return 1
     # IKE/NAT-T must work even when the host's INPUT policy is DROP.
     firewall_iptables -t filter -I IKEV2_INPUT 1 -p udp -m multiport --dports 500,4500 -j ACCEPT || return 1
     firewall_iptables -t filter -I IKEV2_INPUT 1 "${src[@]}" -m policy --dir in --pol ipsec -j ACCEPT || return 1
@@ -78,16 +80,23 @@ firewall_build() {
     # ACCEPT in the nat chain exempts encrypted traffic from subsequent host NAT.
     firewall_iptables -t nat -I IKEV2_POSTROUTING 1 "${src[@]}" -m policy --dir out --pol ipsec -j ACCEPT || return 1
     firewall_iptables -t nat -I IKEV2_POSTROUTING 1 "${dst[@]}" -m policy --dir out --pol ipsec -j ACCEPT || return 1
+    # Clamp TCP MSS to PMTU on IPsec-protected traffic to prevent stalls on smaller cellular MTUs.
+    firewall_iptables -t mangle -I IKEV2_MANGLE_FORWARD 1 -p tcp --tcp-flags SYN,RST SYN "${src[@]}" \
+        -m policy --dir in --pol ipsec -j TCPMSS --clamp-mss-to-pmtu || return 1
+    firewall_iptables -t mangle -I IKEV2_MANGLE_FORWARD 1 -p tcp --tcp-flags SYN,RST SYN "${dst[@]}" \
+        -m policy --dir out --pol ipsec -j TCPMSS --clamp-mss-to-pmtu || return 1
     # Publish hooks only after all chains have been built successfully.
     firewall_iptables -t filter -I INPUT 1 -m comment --comment "$FIREWALL_OWNER" -j IKEV2_INPUT || return 1
     firewall_iptables -t filter -I FORWARD 1 -m comment --comment "$FIREWALL_OWNER" -j IKEV2_FORWARD || return 1
-    firewall_iptables -t nat -I POSTROUTING 1 -m comment --comment "$FIREWALL_OWNER" -j IKEV2_POSTROUTING
+    firewall_iptables -t nat -I POSTROUTING 1 -m comment --comment "$FIREWALL_OWNER" -j IKEV2_POSTROUTING || return 1
+    firewall_iptables -t mangle -I FORWARD 1 -m comment --comment "$FIREWALL_OWNER" -j IKEV2_MANGLE_FORWARD
 }
 
 firewall_preflight() {
     firewall_check_chain filter IKEV2_INPUT || return 1
     firewall_check_chain filter IKEV2_FORWARD || return 1
-    firewall_check_chain nat IKEV2_POSTROUTING
+    firewall_check_chain nat IKEV2_POSTROUTING || return 1
+    firewall_check_chain mangle IKEV2_MANGLE_FORWARD
 }
 
 firewall_apply() {

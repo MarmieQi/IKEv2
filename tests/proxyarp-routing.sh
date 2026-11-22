@@ -25,6 +25,9 @@ ip link set lo up
 ip link add lan0 type dummy
 ip link set lan0 up
 ip addr add 192.168.0.2/24 dev lan0
+ip link add docker0 type dummy
+ip link set docker0 up
+ip addr add 172.17.0.1/16 dev docker0
 ip link add wan0 type dummy
 ip link set wan0 up
 ip addr add 198.18.0.2/24 dev wan0
@@ -48,7 +51,14 @@ for pool in 192.168.0.200-192.168.0.210 192.168.0.200/29; do
     else
         expect_route 'via 198.18.0.1 dev wan0' 1.1.1.1 from 192.168.0.208 iif lan0
     fi
-    expect_route 'dev lan0 table 20162' 192.168.0.50 from 192.168.0.200 iif wan0
+    expect_route 'dev lan0' 192.168.0.50 from 192.168.0.200 iif wan0
+    expect_route 'dev docker0' 172.17.0.2 from 192.168.0.200 iif wan0
+    # Bridges created after startup must also be reachable via priority 218.
+    ip link add br-custom type dummy
+    ip link set br-custom up
+    ip addr add 172.18.0.1/16 dev br-custom
+    expect_route 'dev br-custom' 172.18.0.2 from 192.168.0.200 iif wan0
+    ip link del br-custom
     expect_route 'local 192.168.0.2' 192.168.0.2 from 192.168.0.200 iif wan0
     expect_route 'via 198.18.0.1 dev wan0' 1.1.1.1 from 192.168.0.2
     expect_route 'via 198.18.0.1 dev wan0' 1.1.1.1 from 192.168.0.199 iif lan0
@@ -57,6 +67,7 @@ for pool in 192.168.0.200-192.168.0.210 192.168.0.200/29; do
     [[ "$(sysctl -n net.ipv4.conf.lan0.send_redirects)" == 0 ]] || fail redirects
     proxyarp_gateway_cleanup
     proxyarp_gateway_cleanup # Idempotent stop/start and recovery from stale state.
+    [[ -z "$(ip -4 rule show priority 218)" ]] || fail 'stale bypass rules'
     [[ -z "$(ip -4 rule show table 20162)" ]] || fail 'stale rules'
     expect_route 'via 198.18.0.1 dev wan0' 1.1.1.1 from 192.168.0.200 iif wan0
 done
@@ -75,6 +86,10 @@ reject_gateway 192.168.0.200/29 192.168.0.0/24 192.168.0.3 # Indirect gateway.
 ip route del 192.168.0.3/32
 
 # Refuse collisions; cleanup must retain resources with another protocol.
+ip rule add priority 218 from 198.18.0.10 table main protocol 99
+reject_gateway 192.168.0.200/29 192.168.0.0/24 192.168.0.3
+[[ "$(ip -4 rule show priority 218)" == *198.18.0.10* ]] || fail 'deleted foreign bypass rule'
+ip rule del priority 218
 ip rule add priority 219 from 198.18.0.10 table main protocol 99
 reject_gateway 192.168.0.200/29 192.168.0.0/24 192.168.0.3
 [[ "$(ip -4 rule show priority 219)" == *198.18.0.10* ]] || fail 'deleted foreign rule'
@@ -113,7 +128,18 @@ if bash -e -c '
     fail 'injected failure unexpectedly succeeded'
 fi
 [[ -z "$(ip -4 route show table 20162 2>/dev/null)" ]] || fail 'failed startup left routes'
+[[ -z "$(ip -4 rule show priority 218)" ]] || fail 'failed startup left bypass rules'
 [[ -z "$(ip -4 rule show table 20162)" ]] || fail 'failed startup left rules'
+
+# Skip policy routing when PROXYARP_GATEWAY matches the host's effective default gateway.
+sysctl -qw net.ipv4.conf.lan0.send_redirects=1
+ip route replace default via 192.168.0.3 dev lan0
+proxyarp_gateway_apply 192.168.0.200/29 192.168.0.0/24 192.168.0.3
+[[ "$(sysctl -n net.ipv4.conf.lan0.send_redirects)" == 0 ]] || fail 'skipped redirects when gw matched default'
+[[ -z "$(ip -4 rule show priority 218)" ]] || fail 'created bypass rule when gw matched default'
+[[ -z "$(ip -4 rule show table 20162)" ]] || fail 'created table 20162 rule when gw matched default'
+[[ -z "$(ip -4 route show table 20162 2>/dev/null)" ]] || fail 'created table 20162 route when gw matched default'
+ip route replace default via 198.18.0.1 dev wan0
 
 # VLAN-style interface names must work with sysctl's slash notation.
 ip link set lan0 name lan0.10

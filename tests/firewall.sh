@@ -11,15 +11,19 @@ iptables -A INPUT -s 10.65.0.0/24 -j ACCEPT # Unmarked historical rule must not 
 iptables -t nat -A POSTROUTING -s 10.99.0.0/24 -j MASQUERADE
 original_filter="$(iptables -S)"
 original_nat="$(iptables -t nat -S)"
+original_mangle="$(iptables -t mangle -S)"
 firewall_apply CONFIG eth0
 firewall_apply CONFIG eth0
 iptables -C IKEV2_INPUT -p udp -m multiport --dports 500,4500 -j ACCEPT || fail 'IKE/NAT-T ports not allowed'
 [[ "$(iptables -S INPUT | grep -c -- '-j IKEV2_INPUT')" == 1 ]] || fail 'duplicate hooks'
+[[ "$(iptables -t mangle -S FORWARD | grep -c -- '-j IKEV2_MANGLE_FORWARD')" == 1 ]] || fail 'duplicate mangle hooks'
 iptables -t nat -S IKEV2_POSTROUTING | grep -q -- '--src-range 10.66.0.10-10.66.0.20' || fail 'range matching'
+iptables -t mangle -S IKEV2_MANGLE_FORWARD | grep -q -- '--clamp-mss-to-pmtu' || fail 'TCPMSS clamping missing'
 iptables -S IKEV2_INPUT | grep -q -- '--pol ipsec' || fail 'unprotected source acceptance'
 CONFIG[pool]=10.67.0.0/24
 firewall_apply CONFIG eth0
 if iptables -t nat -S IKEV2_POSTROUTING | grep -q 10.66; then fail 'old pool persisted'; fi
+if iptables -t mangle -S IKEV2_MANGLE_FORWARD | grep -q 10.66; then fail 'old pool persisted in mangle'; fi
 CONFIG[mode]=proxyarp
 CONFIG[pool]=192.168.0.201-192.168.0.210
 CONFIG[lan]=192.168.0.0/24
@@ -27,7 +31,7 @@ firewall_apply CONFIG eth0
 if iptables -t nat -S IKEV2_POSTROUTING | grep -q MASQUERADE; then fail 'NAT persisted after mode switch'; fi
 firewall_cleanup
 firewall_cleanup
-[[ "$(iptables -S)" == "$original_filter" && "$(iptables -t nat -S)" == "$original_nat" ]] || fail 'changed unrelated rules'
+[[ "$(iptables -S)" == "$original_filter" && "$(iptables -t nat -S)" == "$original_nat" && "$(iptables -t mangle -S)" == "$original_mangle" ]] || fail 'changed unrelated rules'
 
 # A foreign chain with the reserved name must be left intact.
 iptables -N IKEV2_INPUT
@@ -46,7 +50,7 @@ if (
     }
     firewall_apply CONFIG eth0
 ); then fail 'injected failure succeeded'; fi
-[[ "$(iptables -S)" == "$original_filter" && "$(iptables -t nat -S)" == "$original_nat" ]] || fail 'partial rules left behind'
+[[ "$(iptables -S)" == "$original_filter" && "$(iptables -t nat -S)" == "$original_nat" && "$(iptables -t mangle -S)" == "$original_mangle" ]] || fail 'partial rules left behind'
 
 # Do not empty a managed chain if an unrelated service references its contents.
 firewall_apply CONFIG eth0
