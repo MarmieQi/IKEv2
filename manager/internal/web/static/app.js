@@ -220,3 +220,218 @@ if (dnsRows) {
     }
   });
 }
+
+const trafficView = document.getElementById('traffic-view');
+if (trafficView) {
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const rangeButtons = Array.from(trafficView.querySelectorAll('[data-traffic-range]'));
+  const refreshButton = document.getElementById('traffic-refresh');
+  const errorBox = document.getElementById('traffic-error');
+  const totalLabel = document.getElementById('traffic-total-label');
+  const totalEl = document.getElementById('traffic-total');
+  const splitEl = document.getElementById('traffic-split');
+  const avgEl = document.getElementById('traffic-avg');
+  const peakEl = document.getElementById('traffic-peak');
+  const activeEl = document.getElementById('traffic-active');
+  const topEl = document.getElementById('traffic-top');
+  const chip = document.getElementById('traffic-account-chip');
+  const chipName = document.getElementById('traffic-chip-name');
+  const chipClear = document.getElementById('traffic-chip-clear');
+  const chart = document.getElementById('traffic-chart');
+  const tooltip = document.getElementById('traffic-tooltip');
+  const tbody = document.getElementById('traffic-accounts');
+  const rangeTitles = { today: '今日流量', '7d': '近 7 天流量', month: '本月流量', all: '累计流量' };
+  let currentRange = 'month';
+  let selectedAccount = '';
+  let requestSeq = 0;
+
+  function formatBytes(bytes) {
+    if (!bytes) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let i = 0;
+    let value = bytes;
+    while (value >= 1024 && i < units.length - 1) {
+      value /= 1024;
+      i++;
+    }
+    const fixed = value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
+    return fixed + ' ' + units[i];
+  }
+
+  function svgEl(tag, attrs) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+    return el;
+  }
+
+  function renderChart(series) {
+    chart.replaceChildren();
+    tooltip.classList.remove('show');
+    const W = 840, H = 210, padL = 58, padR = 12, padT = 14, padB = 30;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const list = series && series.length ? series : [{ label: '今日', upload: 0, download: 0 }];
+    const maxVal = Math.max(1, ...list.map(pt => pt.upload + pt.download)) * 1.12;
+
+    for (let i = 0; i <= 3; i++) {
+      const y = padT + (plotH * i) / 3;
+      chart.append(svgEl('line', { x1: padL, y1: y, x2: W - padR, y2: y, stroke: '#e9eee8', 'stroke-width': 1 }));
+      const txt = svgEl('text', { x: padL - 8, y: y + 4, 'text-anchor': 'end', fill: '#56645d', 'font-size': 11 });
+      txt.textContent = formatBytes(maxVal * (1 - i / 3));
+      chart.append(txt);
+    }
+
+    const slotW = plotW / list.length;
+    const barW = Math.min(34, Math.max(8, slotW * 0.48));
+    const hoverW = Math.min(slotW, barW + 24);
+    const labelStep = list.length > 16 ? Math.ceil(list.length / 10) : 1;
+
+    list.forEach((pt, idx) => {
+      const cx = padL + slotW * (idx + 0.5);
+      const x = cx - barW / 2;
+      const downH = (pt.download / maxVal) * plotH;
+      const upH = (pt.upload / maxVal) * plotH;
+      const downY = padT + plotH - downH;
+      const upY = downY - upH;
+      const g = svgEl('g', { class: 'bar-group' });
+      g.append(svgEl('rect', { class: 'bar-hover-bg', x: cx - hoverW / 2, y: padT, width: hoverW, height: plotH, rx: 6 }));
+      if (downH > 0) g.append(svgEl('rect', { x, y: downY, width: barW, height: downH, fill: '#235743', rx: 2 }));
+      if (upH > 0) g.append(svgEl('rect', { x, y: upY, width: barW, height: upH, fill: '#8bb8a2', rx: 2 }));
+      if (idx % labelStep === 0 || idx === list.length - 1) {
+        const label = svgEl('text', { x: cx, y: H - 8, 'text-anchor': 'middle', fill: '#56645d', 'font-size': 11 });
+        label.textContent = pt.label;
+        g.append(label);
+      }
+      g.addEventListener('mouseenter', () => {
+        const rect = g.getBoundingClientRect();
+        const wrap = chart.parentElement.getBoundingClientRect();
+        tooltip.replaceChildren();
+        const title = document.createElement('strong');
+        title.textContent = pt.label;
+        tooltip.append(title, document.createElement('br'),
+          `下载 ${formatBytes(pt.download)}`, document.createElement('br'),
+          `上传 ${formatBytes(pt.upload)}`, document.createElement('br'),
+          `合计 ${formatBytes(pt.upload + pt.download)}`);
+        tooltip.style.left = `${rect.left - wrap.left + rect.width / 2}px`;
+        tooltip.classList.add('show');
+      });
+      g.addEventListener('mouseleave', () => tooltip.classList.remove('show'));
+      chart.append(g);
+    });
+  }
+
+  function renderAccounts(items) {
+    tbody.replaceChildren();
+    if (!items || !items.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 5;
+      td.className = 'empty';
+      td.textContent = '暂无流量记录。';
+      tr.append(td);
+      tbody.append(tr);
+      return;
+    }
+    const grandTotal = items.reduce((sum, item) => sum + item.total, 0);
+    for (const item of items) {
+      const tr = document.createElement('tr');
+      if (selectedAccount && selectedAccount.toLowerCase() === item.name.toLowerCase()) tr.className = 'selected';
+      tr.addEventListener('click', () => {
+        selectedAccount = selectedAccount.toLowerCase() === item.name.toLowerCase() ? '' : item.name;
+        loadTraffic();
+      });
+
+      const nameTd = document.createElement('td');
+      const strong = document.createElement('strong');
+      strong.textContent = item.name;
+      nameTd.append(strong);
+      if (item.online) {
+        const pill = document.createElement('span');
+        pill.className = 'pill active online-pill';
+        pill.append(document.createElement('i'), '在线');
+        nameTd.append(pill);
+      }
+
+      const upTd = document.createElement('td');
+      upTd.className = 'num';
+      upTd.dataset.label = '上传';
+      upTd.textContent = formatBytes(item.upload);
+
+      const downTd = document.createElement('td');
+      downTd.className = 'num';
+      downTd.dataset.label = '下载';
+      downTd.textContent = formatBytes(item.download);
+
+      const sumTd = document.createElement('td');
+      sumTd.className = 'num';
+      sumTd.dataset.label = '合计';
+      const sumStrong = document.createElement('strong');
+      sumStrong.textContent = formatBytes(item.total);
+      sumTd.append(sumStrong);
+
+      const pct = grandTotal > 0 ? Math.round((item.total / grandTotal) * 100) : 0;
+      const barTd = document.createElement('td');
+      barTd.className = 'bar-cell';
+      barTd.dataset.label = '占比';
+      const wrap = document.createElement('div');
+      wrap.className = 'share-wrap';
+      const track = document.createElement('div');
+      track.className = 'share-track';
+      const fill = document.createElement('div');
+      fill.className = 'share-fill';
+      fill.style.width = `${pct}%`;
+      track.append(fill);
+      const pctSpan = document.createElement('span');
+      pctSpan.className = 'share-pct';
+      pctSpan.textContent = `${pct}%`;
+      wrap.append(track, pctSpan);
+      barTd.append(wrap);
+
+      tr.append(nameTd, upTd, downTd, sumTd, barTd);
+      tbody.append(tr);
+    }
+  }
+
+  async function loadTraffic() {
+    const seq = ++requestSeq;
+    const params = new URLSearchParams({ range: currentRange });
+    if (selectedAccount) params.set('account', selectedAccount);
+    try {
+      const response = await fetch(`/traffic/data?${params}`, { redirect: 'error' });
+      if (!response.ok) throw new Error('Traffic data request failed');
+      const data = await response.json();
+      if (seq !== requestSeq) return;
+      errorBox.hidden = true;
+      const total = data.total_upload + data.total_download;
+      const baseTitle = rangeTitles[data.range] || '总流量';
+      totalLabel.textContent = data.account ? `${data.account} · ${baseTitle}` : baseTitle;
+      totalEl.textContent = formatBytes(total);
+      splitEl.textContent = `上传 ${formatBytes(data.total_upload)} · 下载 ${formatBytes(data.total_download)}`;
+      avgEl.textContent = formatBytes(data.average);
+      peakEl.textContent = data.peak_total > 0 ? `峰值 ${formatBytes(data.peak_total)}（${data.peak_label}）` : '峰值 —';
+      activeEl.textContent = `${data.active_accounts} / ${data.total_accounts}`;
+      topEl.textContent = data.top_account ? `最高 ${data.top_account}` : '—';
+      chip.hidden = !data.account;
+      chipName.textContent = data.account || '';
+      renderChart(data.series);
+      renderAccounts(data.accounts);
+    } catch {
+      if (seq !== requestSeq) return;
+      errorBox.hidden = false;
+    }
+  }
+
+  for (const button of rangeButtons) {
+    button.addEventListener('click', () => {
+      currentRange = button.dataset.trafficRange;
+      for (const b of rangeButtons) b.classList.toggle('active', b === button);
+      loadTraffic();
+    });
+  }
+  chipClear.addEventListener('click', () => {
+    selectedAccount = '';
+    loadTraffic();
+  });
+  refreshButton.addEventListener('click', loadTraffic);
+  loadTraffic();
+}

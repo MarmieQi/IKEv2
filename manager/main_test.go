@@ -15,6 +15,7 @@ import (
 	"ikev2/manager/internal/accounts"
 	"ikev2/manager/internal/settings"
 	"ikev2/manager/internal/store"
+	"ikev2/manager/internal/traffic"
 	"ikev2/manager/internal/vpn"
 	"ikev2/manager/internal/web"
 )
@@ -65,8 +66,9 @@ func TestManagedAccounts(t *testing.T) {
 	}
 	restarts := 0
 	activePreferred := map[string]string{}
+	tracker := traffic.New(db, gateway)
 	handler := (&web.Server{
-		Accounts: service, Admin: "admin", PasswordHash: hash, ActiveSettings: active,
+		Accounts: service, Traffic: tracker, Admin: "admin", PasswordHash: hash, ActiveSettings: active,
 		ActivePreferredIPs: activePreferred,
 		RequestRestart:     func() { restarts++ },
 	}).Handler()
@@ -87,6 +89,7 @@ func TestManagedAccounts(t *testing.T) {
 
 	for _, endpoint := range []struct{ method, path string }{
 		{"GET", "/"}, {"GET", "/settings"}, {"GET", "/sessions"}, {"GET", "/sessions/traffic"},
+		{"GET", "/traffic"}, {"GET", "/traffic/data"},
 		{"GET", "/accounts/connections"},
 		{"POST", "/settings"}, {"POST", "/settings/restart"}, {"POST", "/accounts"}, {"POST", "/logout"},
 	} {
@@ -104,6 +107,12 @@ func TestManagedAccounts(t *testing.T) {
 		t.Fatalf("login failed: %d", login.Code)
 	}
 	cookie := login.Result().Cookies()[0]
+	if response := send("GET", "/traffic", nil, cookie); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "流量统计") {
+		t.Fatalf("traffic page failed: %d", response.Code)
+	}
+	if response := send("GET", "/traffic/data?range=7d", nil, cookie); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"series"`) {
+		t.Fatalf("traffic data failed: %d", response.Code)
+	}
 	if response := send("POST", "/settings/restart", nil, cookie); response.Code != http.StatusConflict || restarts != 0 {
 		t.Fatal("restart must require pending settings")
 	}

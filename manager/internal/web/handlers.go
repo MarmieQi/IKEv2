@@ -21,6 +21,7 @@ import (
 	"ikev2/manager/internal/accounts"
 	"ikev2/manager/internal/settings"
 	"ikev2/manager/internal/store"
+	"ikev2/manager/internal/traffic"
 	"ikev2/manager/internal/vpn"
 )
 
@@ -31,6 +32,7 @@ var pages = template.Must(template.ParseFS(files, "templates/*.html"))
 
 type Server struct {
 	Accounts           *accounts.Service
+	Traffic            *traffic.Tracker
 	Admin              string
 	PasswordHash       []byte
 	Preview            bool
@@ -80,6 +82,8 @@ func (s *Server) Handler() http.Handler {
 	admin.HandleFunc("GET /{$}", s.dashboard)
 	admin.HandleFunc("GET /sessions", s.dashboard)
 	admin.HandleFunc("GET /sessions/traffic", s.traffic)
+	admin.HandleFunc("GET /traffic", s.trafficPage)
+	admin.HandleFunc("GET /traffic/data", s.trafficData)
 	admin.HandleFunc("GET /accounts/connections", s.connections)
 	admin.HandleFunc("POST /accounts", s.change)
 	admin.HandleFunc("GET /settings", s.vpnSettings)
@@ -205,6 +209,27 @@ func (s *Server) traffic(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(sessions)
+}
+
+func (s *Server) trafficPage(w http.ResponseWriter, r *http.Request) {
+	render(w, "dashboard.html", page{Admin: s.Admin, Preview: s.Preview, Tab: "traffic"})
+}
+
+func (s *Server) trafficData(w http.ResponseWriter, r *http.Request) {
+	if s.Traffic == nil {
+		http.Error(w, "流量统计暂不可用", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+	defer cancel()
+	report, err := s.Traffic.Report(ctx, r.URL.Query().Get("range"), r.URL.Query().Get("account"))
+	if err != nil {
+		log.Printf("read traffic report: %v", err)
+		http.Error(w, "读取流量统计失败", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(report)
 }
 
 func (s *Server) connections(w http.ResponseWriter, r *http.Request) {

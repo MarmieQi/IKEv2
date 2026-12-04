@@ -11,14 +11,17 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"ikev2/manager/internal/accounts"
 	"ikev2/manager/internal/policy"
 	"ikev2/manager/internal/settings"
 	"ikev2/manager/internal/store"
+	"ikev2/manager/internal/traffic"
 	"ikev2/manager/internal/vpn"
 	"ikev2/manager/internal/web"
 )
@@ -109,8 +112,17 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	tracker := traffic.New(db, controller)
+	tracker.Start()
+	defer func() {
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer flushCancel()
+		if err := tracker.Close(flushCtx); err != nil {
+			log.Printf("退出前刷新流量统计失败: %v", err)
+		}
+	}()
 	return serve(&web.Server{
-		Accounts: service, Admin: admin, PasswordHash: password,
+		Accounts: service, Traffic: tracker, Admin: admin, PasswordHash: password,
 		ActiveSettings:     settings.Decode(strings.Split(args[2], "\n")),
 		ActivePreferredIPs: preferred,
 	})
@@ -189,11 +201,17 @@ func serve(webServer *web.Server) error {
 	if webServer.Preview {
 		return server.Serve(listener)
 	}
+	sigCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- server.Serve(listener) }()
 	select {
 	case err := <-serveResult:
 		return err
+	case <-sigCtx.Done():
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return server.Shutdown(ctx)
 	case <-restart:
 		log.Print("管理员请求重启并应用 VPN 设置")
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -250,8 +268,22 @@ func preview(ctx context.Context) error {
 		{ID: "1", Account: "home-admin", Address: "192.168.0.201", Peer: "203.0.113.24"},
 		{ID: "2", Account: "studio", Address: "192.168.0.202", Peer: "198.51.100.18"},
 	}}
+	now := time.Now()
+	const gb = uint64(1 << 30)
+	demoTraffic := []store.TrafficDay{
+		{Account: "home-admin", Day: now.AddDate(0, 0, -2).Format("2006-01-02"), Upload: 2 * gb, Download: 11 * gb},
+		{Account: "studio", Day: now.AddDate(0, 0, -2).Format("2006-01-02"), Upload: 1 * gb, Download: 6 * gb},
+		{Account: "home-admin", Day: now.AddDate(0, 0, -1).Format("2006-01-02"), Upload: 3 * gb, Download: 14 * gb},
+		{Account: "travel", Day: now.AddDate(0, 0, -1).Format("2006-01-02"), Upload: 1 * gb, Download: 4 * gb},
+		{Account: "home-admin", Day: now.Format("2006-01-02"), Upload: 1 * gb, Download: 5 * gb},
+		{Account: "studio", Day: now.Format("2006-01-02"), Upload: 1 * gb, Download: 3 * gb},
+	}
+	if err := db.AddTrafficDaily(ctx, demoTraffic); err != nil {
+		return err
+	}
 	return serve(&web.Server{
 		Accounts: &accounts.Service{Store: db, VPN: gateway},
+		Traffic:  traffic.New(db, gateway),
 		Admin:    "admin", PasswordHash: password, Preview: true, ActiveSettings: active,
 	})
 }

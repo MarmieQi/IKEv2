@@ -44,7 +44,15 @@ CREATE TABLE IF NOT EXISTS preferred_ips (
 CREATE TABLE IF NOT EXISTS vpn_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     configuration TEXT NOT NULL
-);`
+);
+CREATE TABLE IF NOT EXISTS traffic_daily (
+    account TEXT NOT NULL COLLATE NOCASE,
+    day TEXT NOT NULL,
+    upload_bytes INTEGER NOT NULL DEFAULT 0 CHECK (upload_bytes >= 0),
+    download_bytes INTEGER NOT NULL DEFAULT 0 CHECK (download_bytes >= 0),
+    PRIMARY KEY (account, day)
+);
+CREATE INDEX IF NOT EXISTS idx_traffic_daily_day ON traffic_daily(day);`
 
 const selectAccount = `SELECT accounts.name, nt_hash, enabled, pending, max_sessions, upload_mbps, download_mbps,
     COALESCE(preferred_ips.address, '') FROM accounts LEFT JOIN preferred_ips ON preferred_ips.name = accounts.name`
@@ -70,6 +78,18 @@ func Open(path string) (*Store, error) {
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return nil, err
+	}
+	if path != ":memory:" {
+		for _, pragma := range []string{
+			"PRAGMA journal_mode=WAL",
+			"PRAGMA synchronous=NORMAL",
+			"PRAGMA busy_timeout=5000",
+		} {
+			if _, err := db.Exec(pragma); err != nil {
+				db.Close()
+				return nil, err
+			}
+		}
 	}
 	return &Store{db: db}, nil
 }

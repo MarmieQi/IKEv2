@@ -1,0 +1,75 @@
+{{define "traffic-view"}}
+<div id="traffic-view">
+  <header class="page-header">
+    <h1>流量统计</h1>
+    <div class="traffic-controls">
+      <div class="segmented" role="tablist" aria-label="统计周期">
+        <button type="button" data-traffic-range="today">今日</button>
+        <button type="button" data-traffic-range="7d">近 7 天</button>
+        <button type="button" data-traffic-range="month" class="active">本月</button>
+        <button type="button" data-traffic-range="all">累计</button>
+      </div>
+      <button type="button" class="button" id="traffic-refresh">刷新</button>
+    </div>
+  </header>
+  <div class="message error" role="alert" id="traffic-error" hidden>读取流量统计失败。</div>
+  <div class="metrics">
+    <div class="metric traffic-metric">
+      <div class="metric-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M7 17V7m0 0-3 3m3-3 3 3m7-3v10m0 0-3-3m3 3 3-3"/></svg></div>
+      <span id="traffic-total-label">总流量</span>
+      <strong id="traffic-total">—</strong>
+      <small id="traffic-split">上传 — · 下载 —</small>
+    </div>
+    <div class="metric traffic-metric">
+      <div class="metric-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19h16M7 16V9m5 7V5m5 11v-4"/></svg></div>
+      <span>日均流量</span>
+      <strong id="traffic-avg">—</strong>
+      <small id="traffic-peak">峰值 —</small>
+    </div>
+    <div class="metric traffic-metric">
+      <div class="metric-icon">{{template "account-icon"}}</div>
+      <span>活跃账号</span>
+      <strong id="traffic-active">—</strong>
+      <small id="traffic-top">—</small>
+    </div>
+  </div>
+  <section class="panel traffic-panel" aria-labelledby="trend-title">
+    <header class="traffic-panel-header">
+      <div class="traffic-title-group">
+        <h2 id="trend-title">流量趋势</h2>
+        <span class="filter-chip" id="traffic-account-chip" hidden>
+          <span id="traffic-chip-name"></span>
+          <button type="button" id="traffic-chip-clear" aria-label="清除账号筛选">×</button>
+        </span>
+      </div>
+      <div class="traffic-legend">
+        <span><i class="swatch down"></i>下载</span>
+        <span><i class="swatch up"></i>上传</span>
+      </div>
+    </header>
+    <div class="chart-wrap">
+      <svg class="chart-svg" id="traffic-chart" viewBox="0 0 840 210" preserveAspectRatio="none" aria-label="流量趋势图"></svg>
+      <div class="chart-tooltip" id="traffic-tooltip"></div>
+    </div>
+  </section>
+  <section class="panel" aria-labelledby="rank-title">
+    <header><h2 id="rank-title">账号明细</h2></header>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>账号</th>
+            <th class="num">上传</th>
+            <th class="num">下载</th>
+            <th class="num">合计</th>
+            <th class="bar-cell">占比</th>
+          </tr>
+        </thead>
+        <tbody id="traffic-accounts">
+          <tr><td colspan="5" class="empty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+{{end}}
