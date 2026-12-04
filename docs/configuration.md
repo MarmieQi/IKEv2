@@ -93,6 +93,7 @@ docker exec ikev2-mschapv2 swanctl --list-sas
 网关必须直接可达、在 LAN 内且不在池内，不能是宿主机自身。旁路由需支持转发及上网 NAT/回程。
 
 模块精确匹配客户端源地址池，在优先级 218 使用 `table main suppress_prefixlength 0`（协议标记 186）保留宿主机直连及 Docker 网桥路由并抑制 `0.0.0.0/0`，再在优先级 219 将非直连公网流量导入表 20162（协议标记 186），先于 strongSwan 默认的 220 规则；本机交付仍优先。
+配置 `PROXYARP_GATEWAY` 后，启动前会先通过当前直连出口探测网关连通性（ICMP 或 ARP 邻居状态 `REACHABLE`/`DELAY`/`PERMANENT`），最多等待 180 秒（可用 `IKEV2_GATEWAY_WAIT_SECONDS` 覆盖，设 `0` 跳过），以兼容同机 `macvlan` 旁路由及宿主机互通网卡晚于容器就绪的开机时序；超时后打印警告并继续启动，避免旁路由故障阻断局域网回连。
 若 `PROXYARP_GATEWAY` 与宿主机当前生效的默认网关（`ip -4 route get 1.1.1.1`）一致，则跳过创建表 20162 与 218/219 规则，仅保留 `send_redirects=0` 设置。
 检测到外部规则占用 218/219 优先级或 20162 表时拒绝启动，不修改宿主机默认路由或 strongSwan 的 220 表。
 注意：`suppress_prefixlength 0` 仅抑制 `/0` 默认路由；若宿主机同时运行向 `main` 表写入 `0.0.0.0/1` 与 `128.0.0.0/1` 的 TUN 代理，VPN 公网流量仍会命中主表的 `/1` 路由。

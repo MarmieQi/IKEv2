@@ -146,4 +146,28 @@ ip link set lan0 name lan0.10
 proxyarp_gateway_apply 192.168.0.200/29 192.168.0.0/24 192.168.0.3
 expect_route 'via 192.168.0.3 dev lan0.10' 1.1.1.1 from 192.168.0.200 iif wan0
 proxyarp_gateway_cleanup
-echo 'PASS: gateway routing, exact pool matching, return routes, validation, collision protection and cleanup'
+
+# Gateway readiness wait: empty/zero no-op, timeout degrades gracefully, and delayed shim route resolves.
+proxyarp_gateway_wait_ready '' 5
+proxyarp_gateway_wait_ready 192.168.0.3 0
+if proxyarp_gateway_wait_ready 192.168.0.3 invalid 2>/dev/null; then
+    fail 'accepted invalid gateway wait timeout'
+fi
+wait_output="$(proxyarp_gateway_wait_ready 192.168.0.3 2 2>&1)"
+[[ "$wait_output" == *'超时'* ]] || fail "expected timeout warning, got: $wait_output"
+
+ip link add shim0 type dummy
+ip link set shim0 up
+ip addr add 192.168.0.250/32 dev shim0
+(
+    sleep 1
+    ip route replace 192.168.0.4/32 dev shim0
+    ip neigh replace 192.168.0.4 lladdr 02:00:00:00:00:04 dev shim0 nud permanent
+) &
+shim_pid=$!
+wait_output="$(proxyarp_gateway_wait_ready 192.168.0.4 10 2>&1)"
+wait "$shim_pid"
+[[ "$wait_output" == *'已就绪'*'shim0'* ]] || fail "expected shim0 readiness, got: $wait_output"
+[[ "$(proxyarp_gateway_direct_iface 192.168.0.4)" == shim0 ]] || fail 'direct iface did not switch to shim0'
+ip link del shim0
+echo 'PASS: gateway routing, exact pool matching, return routes, validation, collision protection, readiness wait and cleanup'

@@ -23,6 +23,8 @@ ip route add default via 198.18.0.1 dev wan0
 ip link add lan0 type dummy
 ip link set lan0 up
 ip addr add 192.168.0.2/24 dev lan0
+ip neigh replace 192.168.0.3 lladdr 02:00:00:00:00:03 dev lan0 nud permanent
+ip neigh replace 192.168.0.4 lladdr 02:00:00:00:00:04 dev lan0 nud permanent
 # Host rules must survive every restart and failed startup.
 iptables -P INPUT DROP
 iptables -A INPUT -i lo -j ACCEPT

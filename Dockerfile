@@ -17,6 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libstrongswan-extra-plugins \
     libstrongswan-standard-plugins \
     iproute2 \
+    iputils-ping \
     iptables \
     nftables \
     ca-certificates \

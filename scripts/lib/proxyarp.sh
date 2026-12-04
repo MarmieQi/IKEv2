@@ -6,10 +6,66 @@ PROXYARP_ROUTE_TABLE=20162
 PROXYARP_ROUTE_PROTOCOL=186
 PROXYARP_BYPASS_PRIORITY=218
 PROXYARP_RULE_PRIORITY=219
+PROXYARP_GATEWAY_WAIT_SECONDS=180
 
 proxyarp_error() {
     echo "错误: Proxy ARP: $*" >&2
     return 1
+}
+
+proxyarp_gateway_direct_iface() {
+    local gateway="$1" route iface
+    route="$(ip -4 route get "$gateway" 2>/dev/null)" || return 1
+    [[ " $route " != *' via '* && " $route " != *' local '* && " $route " != *' broadcast '* ]] || return 1
+    iface="$(awk '{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}' <<< "$route")"
+    [[ -n "$iface" && "$iface" != lo ]] || return 1
+    printf '%s\n' "$iface"
+}
+
+proxyarp_neigh_confirmed() {
+    local gateway="$1" iface="$2" neigh
+    neigh="$(ip -4 neigh show to "$gateway" dev "$iface" 2>/dev/null || true)"
+    [[ "$neigh" == *' lladdr '* && "$neigh" =~ (REACHABLE|DELAY|PERMANENT)([[:space:]]|$) ]]
+}
+
+proxyarp_gateway_reachable() {
+    local gateway="$1" iface
+    iface="$(proxyarp_gateway_direct_iface "$gateway")" || return 1
+    if proxyarp_neigh_confirmed "$gateway" "$iface"; then
+        return 0
+    fi
+    if command -v ping >/dev/null 2>&1; then
+        ping -c 1 -W 1 -I "$iface" "$gateway" >/dev/null 2>&1 && return 0
+    else
+        # Fallback when iputils-ping is unavailable: send one UDP packet to trigger ARP.
+        timeout 1 bash -c 'exec 3<>"/dev/udp/$1/1" && printf "\0" >&3' _ "$gateway" 2>/dev/null || true
+    fi
+    proxyarp_neigh_confirmed "$gateway" "$iface"
+}
+
+proxyarp_gateway_wait_ready() {
+    local gateway="$1" timeout="${2:-$PROXYARP_GATEWAY_WAIT_SECONDS}" deadline attempt_start iface
+    [[ -n "$gateway" ]] || return 0
+    [[ "$timeout" =~ ^[0-9]+$ ]] || { proxyarp_error "无效的网关等待秒数: $timeout"; return 1; }
+    (( timeout > 0 )) || return 0
+    if proxyarp_gateway_reachable "$gateway"; then
+        return 0
+    fi
+    echo "等待 Proxy ARP 网关 $gateway 就绪（最多 ${timeout}s）..."
+    deadline=$((SECONDS + timeout))
+    while (( SECONDS < deadline )); do
+        attempt_start=$SECONDS
+        if proxyarp_gateway_reachable "$gateway"; then
+            iface="$(proxyarp_gateway_direct_iface "$gateway" 2>/dev/null || true)"
+            echo "Proxy ARP 网关 $gateway 已就绪${iface:+ (网卡: $iface)}"
+            return 0
+        fi
+        if (( SECONDS == attempt_start )); then
+            sleep 1
+        fi
+    done
+    echo "警告: 等待 Proxy ARP 网关 $gateway 就绪超时 (${timeout}s)，将继续启动" >&2
+    return 0
 }
 
 proxyarp_configure_farp() {

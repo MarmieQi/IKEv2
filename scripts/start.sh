@@ -50,17 +50,20 @@ if [[ "$ACCOUNT_MODE" == managed ]]; then
     CONFIG[pool_names]="${pool_config%%$'\n'*}"
     CONFIG[pool_sections]="${pool_config#*$'\n'}"
 fi
-network_host_validate CONFIG
-PUBLIC_IFACE="$(network_public_iface)"
 CERT_PATH="/ssl/${CONFIG[cert_file]}"
 KEY_PATH="/ssl/${CONFIG[key_file]}"
 
-# Validate all input before writing credentials or changing host network rules.
+# Validate local inputs before waiting on host network readiness or mutating state.
 certificates_validate "$CERT_PATH" "$KEY_PATH" "${CONFIG[domain]}"
 if [[ "$ACCOUNT_MODE" == file ]]; then
     users_validate /etc/ikev2/users.txt
 fi
 firewall_preflight
+if [[ "${CONFIG[mode]}" == proxyarp && -n "${CONFIG[gateway]}" ]]; then
+    proxyarp_gateway_wait_ready "${CONFIG[gateway]}" "${IKEV2_GATEWAY_WAIT_SECONDS:-}"
+fi
+network_host_validate CONFIG
+PUBLIC_IFACE="$(network_public_iface)"
 certificates_prepare "$CERT_PATH" "$KEY_PATH" /etc/swanctl
 if [[ "$ACCOUNT_MODE" == file ]]; then
     users_load /etc/ikev2/users.txt USER_NAMES USER_HASHES
