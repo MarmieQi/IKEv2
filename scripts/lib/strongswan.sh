@@ -1,4 +1,13 @@
 #!/bin/bash
+# Keep cookie challenges enabled before blocking a busy shared address.
+configure_ike_capacity() {
+    [[ "$1" =~ ^([5-9]|[12][0-9]|30)$ ]] || {
+        echo 'IKEV2_BLOCK_THRESHOLD 必须为 5 到 30 的整数' >&2
+        return 1
+    }
+    printf 'charon {\n    block_threshold = %s\n}\n' "$1" > "$2"
+}
+
 # Render connection settings from the normalized network and account model.
 generate_swanctl_config() (
     # Restrict the file from creation, including the interval before chmod.

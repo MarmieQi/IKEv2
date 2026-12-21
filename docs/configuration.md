@@ -123,3 +123,41 @@ UDP 500/4500 用于握手与 NAT-T；访问宿主机或转发业务流量的放�
 同一宿主机仅运行一个项目实例，不与其他 VPN 实例共享账号目录、专属链和路由表。
 
 依据：[strongSwan NTLM 凭据](https://docs.strongswan.org/docs/5.9/swanctl/swanctlConf.html#_secrets_ntlmsuffix)、[转发与分流](https://docs.strongswan.org/docs/5.9/howtos/forwarding.html)、[farp](https://docs.strongswan.org/docs/5.9/plugins/farp.html)。
+
+## 共享公网出口与连接诊断
+
+管理模式下，登录后台打开「连接诊断」。拨号前后各刷新一次，比较同一时间段的增量。统计范围为宿主机 IPv4 本地输入和输出，规则位于常规 filter 链之前。其他客户端、重传和无效包也会计数。UDP 4500 的 IKE 子计数要求 UDP 载荷至少 32 字节并以四个零字节开头，只检查标记，不验证握手有效性。
+
+| 现象 | 下一步 |
+| --- | --- |
+| UDP 500 接收无增量 | 在宿主机用 `tcpdump -ni any 'udp port 500 or udp port 4500'` 复核，再查客户端出口和公网转发 |
+| 接收增加，握手日志为空 | 核查日志连接状态、宿主机过滤规则、监听进程及报文有效性 |
+| 初始响应已生成，UDP 500 发送增加，未见认证请求 | 对照客户端抓包检查回程和 UDP 4500 |
+| 反复出现同 IP 半连接达到上限 | 确认来自正常重拨后，尝试提高阈值并比较相同网络下的成功率 |
+| 进入认证后失败 | 按 IKE 编号对照证书、账号和并发策略日志 |
+
+事件通过独立 VICI 连接按 strongSwan 日志文本分类，升级后措辞变化或高负载可能导致漏记。只在内存保留最近 50 条的 UTC 时间、阶段和可用的 IKE 编号。累计次数包含重传。诊断表 `ip ikev2_diagnostics` 由本项目独占，容器重启会清零。采集失败不阻止 VPN 启动。
+
+两种账号模式都可在 Compose 的 `.env` 设置 `IKEV2_BLOCK_THRESHOLD=12`，范围 5 到 30，默认 5。更新镜像和 Compose 文件后执行 `docker compose up -d --force-recreate`，现有连接会中断。单纯重启无法更新容器环境变量。恢复默认值同样需要重建。提高阈值会增加单一来源可占用的握手资源，不改变 Cookie 保护、账号并发上限或 30 秒半连接超时。
+
+在 Linux 仓库根目录执行 `sudo bash tests/diagnostics.sh` 可验证双层 NAT 下的 UDP 重发和计数。需要 nftables、iptables、iproute2、ping、Python 3 和网络命名空间支持。该测试使用模拟报文，不执行客户端认证。
+
+### 运行状态与协议计数
+
+诊断页刷新时，管理进程通过独立的 VICI 连接只读查询 `stats` 和 `get-counters`。工作线程、四级队列和半连接是瞬时值。协议统计来自 counters 插件的全局计数，自 charon 启动或上次重置起累积。插件不可用时仍可查看网络层和日志。对照 `swanctl --stats` 和 `swanctl --counters` 可以复核。
+
+观察多个时点，持续没有空闲线程且队列增长时再分析负载。EAP 会多轮交互，协议消息数量不能当作登录人数。换钥计数仅作观察，是否仍能通信需要隧道内业务探测。
+
+### 发布前的真实 IKEv2 测试
+
+在支持 XFRM、网络命名空间、nftables 和 netem 的隔离 Linux 测试机运行。以下命令使用特权测试容器，不挂载生产凭据或宿主机网络。
+
+```bash
+docker build -t ikev2:verify .
+docker build -f tests/network.Dockerfile -t ikev2:network-test .
+docker run --rm --privileged --network none ikev2:network-test
+docker run --rm --privileged --network none -e IKE_TEST_MTUS=1280 -e IKE_ACCELERATE=yes -e IKE_SOAK_SECONDS=48 ikev2:network-test
+docker run --rm --privileged --network none -e IKE_TEST_MTUS=1400 -e IKE_SOAK_SECONDS=86400 ikev2:network-test
+```
+
+测试使用项目的文件模式配置生成器、临时证书和两个独立 charon 进程。双层 NAT 链路在客户端出口注入 50±10 毫秒延迟，依次测试 MTU 1500、1492、1400、1280、1200，最后一档丢弃首个 UDP 500 请求。每档验证 EAP-MSCHAPv2、虚拟地址、UDP 封装、隧道内 900 字节 ICMP 和客户端发起的两类换钥。延长测试每 10 秒探测一次，持续时间按每档计算。加速模式只缩短测试客户端的定时器，单独运行一档。24 小时测试按需运行，不计入常规发布检查。该环境不能替代原生客户端、真实移动网络或大流量压力测试。

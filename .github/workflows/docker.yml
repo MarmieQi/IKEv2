@@ -20,7 +20,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Check configuration, account hashing and gateway routing
-        run: sudo bash tests/run.sh
+        run: |
+          command -v nft >/dev/null || (sudo apt-get update && sudo apt-get install -y nftables)
+          sudo bash tests/run.sh
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -58,6 +60,12 @@ jobs:
           -e IKEV2_DISPOSABLE_TEST=yes
           -v "${{ github.workspace }}/tests/container-lifecycle.sh:/tmp/ikev2-lifecycle.sh:ro"
           ikev2:verify bash /tmp/ikev2-lifecycle.sh
+
+      - name: Verify double NAT, EAP, MTU, packet loss and client rekeys
+        run: |
+          docker build -f tests/network.Dockerfile -t ikev2:network-test .
+          docker run --rm --privileged --network none ikev2:network-test
+          docker run --rm --privileged --network none -e IKE_TEST_MTUS=1280 -e IKE_ACCELERATE=yes -e IKE_SOAK_SECONDS=48 ikev2:network-test
 
       - name: Push the verified image
         env:

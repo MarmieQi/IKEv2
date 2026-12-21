@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"ikev2/manager/internal/accounts"
+	"ikev2/manager/internal/diagnostics"
 	"ikev2/manager/internal/settings"
 	"ikev2/manager/internal/store"
 	"ikev2/manager/internal/traffic"
@@ -31,6 +32,7 @@ var files embed.FS
 var pages = template.Must(template.ParseFS(files, "templates/*.html"))
 
 type Server struct {
+	Diagnostics        *diagnostics.Monitor
 	Accounts           *accounts.Service
 	Traffic            *traffic.Tracker
 	Admin              string
@@ -52,6 +54,7 @@ type row struct {
 }
 
 type page struct {
+	Diagnostics     diagnostics.Snapshot
 	Admin           string
 	Preview         bool
 	Tab             string
@@ -82,6 +85,13 @@ func (s *Server) Handler() http.Handler {
 	admin.HandleFunc("GET /{$}", s.dashboard)
 	admin.HandleFunc("GET /sessions", s.dashboard)
 	admin.HandleFunc("GET /sessions/traffic", s.traffic)
+	admin.HandleFunc("GET /diagnostics", func(w http.ResponseWriter, r *http.Request) {
+		data := page{Admin: s.Admin, Preview: s.Preview, Tab: "diagnostics"}
+		if s.Diagnostics != nil {
+			data.Diagnostics = s.Diagnostics.Snapshot(r.Context())
+		}
+		render(w, "dashboard.html", data)
+	})
 	admin.HandleFunc("GET /traffic", s.trafficPage)
 	admin.HandleFunc("GET /traffic/data", s.trafficData)
 	admin.HandleFunc("GET /accounts/connections", s.connections)

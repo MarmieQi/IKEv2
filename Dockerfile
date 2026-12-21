@@ -59,6 +59,7 @@ RUN chmod +x /start.sh \
     && for module in /usr/local/lib/ikev2/*.sh; do bash -n "$module" || exit 1; done \
     && test -f /usr/lib/ipsec/plugins/libstrongswan-eap-mschapv2.so \
     && test -f /usr/lib/ipsec/plugins/libstrongswan-ext-auth.so \
+    && test -f /usr/lib/ipsec/plugins/libstrongswan-counters.so \
     && test -f /usr/lib/ipsec/plugins/libstrongswan-farp.so \
     && test -f /usr/lib/ipsec/plugins/libstrongswan-openssl.so \
     && test -f /usr/lib/ipsec/plugins/libstrongswan-gcm.so \

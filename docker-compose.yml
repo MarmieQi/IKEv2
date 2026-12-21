@@ -25,5 +25,6 @@ services:
       - ./:/run/ikev2-config:ro
 
     environment:
+      IKEV2_BLOCK_THRESHOLD: "${IKEV2_BLOCK_THRESHOLD:-5}"
       IKEV2_CONFIG_FILE: /run/ikev2-config/.env
       IKEV2_ACCOUNT_MODE: "${IKEV2_ACCOUNT_MODE:-managed}"

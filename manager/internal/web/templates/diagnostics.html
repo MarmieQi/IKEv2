@@ -1,0 +1,31 @@
+{{define "diagnostics-view"}}
+<div class="diagnostics"><header class="page-header"><h1>连接诊断</h1><a class="button" href="/diagnostics">刷新</a></header>
+{{with .Packets}}
+<div class="metrics">
+<div class="metric"><span>UDP 500 · IPv4</span><strong>{{.rx500}} 收</strong><small>{{.tx500}} 发</small></div>
+<div class="metric"><span>UDP 4500 · IPv4</span><strong>{{.rx4500}} 收</strong><small>{{.tx4500}} 发</small></div>
+<div class="metric"><span>其中带 IKE 标记</span><strong>{{.ikeIn}} 收</strong><small>{{.ikeOut}} 发</small></div>
+</div>
+{{else}}<p role="status">无法读取网络计数，请检查 nftables 诊断表。</p>{{end}}
+{{with .Health}}
+<div class="metrics">
+<div class="metric"><span>空闲线程 / 总线程</span><strong>{{.Idle}} / {{.Total}}</strong><small>运行 {{.Uptime}}</small></div>
+<div class="metric"><span>半连接 / IKE SA 总数</span><strong>{{.HalfOpen}} / {{.Associations}}</strong><small>当前快照</small></div>
+<div class="metric"><span>等待任务 · 按优先级</span><strong>{{.Critical}} / {{.High}} / {{.Medium}} / {{.Low}}</strong><small>紧急 / 高 / 中 / 低</small></div>
+</div>{{else}}<p role="status">无法读取 charon 运行状态。</p>{{end}}
+{{with .Protocol}}
+<div class="metrics">
+<div class="metric"><span>IKE_SA_INIT 请求 / 响应</span><strong>{{.InitIn}} / {{.InitOut}}</strong><small>无效消息 {{.Invalid}} · 无效 SPI {{.InvalidSPI}}</small></div>
+<div class="metric"><span>IKE_AUTH 请求 / 响应</span><strong>{{.AuthIn}} / {{.AuthOut}}</strong><small>一次认证可包含多轮交换</small></div>
+<div class="metric"><span>IKE 换钥 · 主动 / 响应</span><strong>{{.RekeyLocal}} / {{.RekeyPeer}}</strong><small>CHILD SA 换钥 {{.RekeyChild}}</small></div>
+</div><p>协议计数来自 charon counters，按消息或换钥事件累计，不能直接换算为登录成功率。</p>
+{{else}}<p role="status">协议计数不可用，请检查 counters 插件和 VICI。</p>{{end}}
+<section class="panel"><header><h2>握手事件</h2>
+<p>拨号前后各刷新一次，对比主机累计包数。UDP 4500 总数包含业务流量和保活。生成响应后仍可能丢包。</p>
+{{if not .Online}}<p role="status">当前未接入握手日志，事件可能缺失。</p>{{end}}
+{{range $stage,$count:=.Counts}}<span>{{$stage}} <b>{{$count}}</b></span> · {{end}}
+<p>最近 50 条事件，按时间倒序。计数包含重传，重启后清零。</p></header>
+<table><thead><tr><th>时间 UTC</th><th>IKE 编号</th><th>阶段</th></tr></thead>
+<tbody>{{range .Recent}}<tr><td data-label="时间 UTC">{{.Time}}</td><td data-label="IKE 编号">{{or .ID "—"}}</td><td data-label="阶段">{{.Stage}}</td></tr>{{else}}<tr><td colspan="3">暂无握手事件</td></tr>{{end}}</tbody></table>
+</section></div>
+{{end}}

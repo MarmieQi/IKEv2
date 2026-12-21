@@ -1,0 +1,23 @@
+# Dedicated IPv4 counters only. No verdicts or changes to host filtering.
+create table ip ikev2_diagnostics
+table ip ikev2_diagnostics {
+    chain ikev2_diagnostics_owner_v1 {}
+    counter rx500 {}
+    counter tx500 {}
+    counter rx4500 {}
+    counter tx4500 {}
+    counter ikeIn {}
+    counter ikeOut {}
+    chain ingress_local {
+        type filter hook input priority -10; policy accept;
+        udp dport 500 counter name rx500
+        udp dport 4500 counter name rx4500
+        udp dport 4500 udp length >= 40 @th,64,32 0 counter name ikeIn
+    }
+    chain egress_local {
+        type filter hook output priority -10; policy accept;
+        udp sport 500 counter name tx500
+        udp sport 4500 counter name tx4500
+        udp sport 4500 udp length >= 40 @th,64,32 0 counter name ikeOut
+    }
+}

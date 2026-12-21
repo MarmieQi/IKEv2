@@ -169,6 +169,9 @@ timeout 3 bash -c '
     grep -q "^HTTP/1.[01] 200 " <&3
 ' || fail 'managed login page unavailable'
 nft list table ip ikev2_account_policy >/dev/null || fail 'account policy table missing'
+nft list chain ip ikev2_diagnostics ikev2_diagnostics_owner_v1 >/dev/null || fail 'diagnostic counters missing'
+swanctl --counters --raw | grep 'ike-init-in-req=' >/dev/null || fail 'counters unavailable'
 stop_server
+if nft list table ip ikev2_diagnostics >/dev/null 2>&1; then fail 'stale diagnostics table'; fi
 if nft list table ip ikev2_account_policy >/dev/null 2>&1; then fail 'stale account policy table'; fi
 echo 'PASS: real strongSwan startup, account modes, NAT/Proxy ARP, gateway reload, and shutdown'

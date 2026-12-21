@@ -7,6 +7,7 @@
       <a href="/" {{if eq .Tab "accounts"}}aria-current="page"{{end}}>{{template "account-icon"}}账号管理</a>
       <a href="/sessions" {{if eq .Tab "sessions"}}aria-current="page"{{end}}>{{template "session-icon"}}在线会话</a>
       <a href="/traffic" {{if eq .Tab "traffic"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 19h16M7 16V9m5 7V5m5 11v-4"/></svg>流量统计</a>
+      <a href="/diagnostics" {{if eq .Tab "diagnostics"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>连接诊断</a>
       <a href="/settings" {{if eq .Tab "settings"}}aria-current="page"{{end}}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 7h16M4 17h16"/><rect x="7" y="4" width="4" height="6" rx="1" fill="var(--tint)"/><rect x="13" y="14" width="4" height="6" rx="1" fill="var(--tint)"/></svg>VPN 设置</a>
     </nav>
     <div class="sidebar-bottom">
@@ -16,11 +17,13 @@
     </div>
   </aside>
   <main>
-    <div class="topbar"><span>VPN 管理 <span class="slash">/</span> {{if eq .Tab "accounts"}}账号{{else if eq .Tab "sessions"}}会话{{else if eq .Tab "traffic"}}流量{{else}}设置{{end}}</span>
+    <div class="topbar"><span>VPN 管理 <span class="slash">/</span> {{if eq .Tab "accounts"}}账号{{else if eq .Tab "sessions"}}会话{{else if eq .Tab "traffic"}}流量{{else if eq .Tab "diagnostics"}}诊断{{else}}设置{{end}}</span>
       {{if .Preview}}<span class="preview"><i></i>演示数据</span>{{end}}
     </div>
     <div class="content">
-      {{if eq .Tab "settings"}}
+      {{if eq .Tab "diagnostics"}}
+        {{template "diagnostics-view" .Diagnostics}}
+      {{else if eq .Tab "settings"}}
         {{template "vpn-settings" .}}
       {{else if eq .Tab "traffic"}}
         {{template "traffic-view" .}}

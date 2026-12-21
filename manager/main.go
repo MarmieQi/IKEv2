@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"ikev2/manager/internal/accounts"
+	"ikev2/manager/internal/diagnostics"
 	"ikev2/manager/internal/policy"
 	"ikev2/manager/internal/settings"
 	"ikev2/manager/internal/store"
@@ -121,8 +122,11 @@ func run(args []string) error {
 			log.Printf("退出前刷新流量统计失败: %v", err)
 		}
 	}()
+	monitorCtx, stopMonitor := context.WithCancel(context.Background())
+	defer stopMonitor()
 	return serve(&web.Server{
-		Accounts: service, Traffic: tracker, Admin: admin, PasswordHash: password,
+		Diagnostics: diagnostics.Start(monitorCtx, gateway.Socket),
+		Accounts:    service, Traffic: tracker, Admin: admin, PasswordHash: password,
 		ActiveSettings:     settings.Decode(strings.Split(args[2], "\n")),
 		ActivePreferredIPs: preferred,
 	})

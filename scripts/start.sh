@@ -1,10 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-for module in runtime-config network-config certificates users strongswan proxyarp firewall daemon; do
+for module in runtime-config network-config certificates users strongswan proxyarp firewall diagnostics daemon; do
     source "/usr/local/lib/ikev2/$module.sh"
 done
 
+configure_ike_capacity "${IKEV2_BLOCK_THRESHOLD:-5}" /etc/strongswan.d/ikev2-capacity.conf
 IPSEC_PID=''
 MANAGER_PID=''
 cleanup() {
@@ -17,6 +18,7 @@ cleanup() {
         wait "$MANAGER_PID" 2>/dev/null || true
         printf '%s\n' 'add table ip ikev2_account_policy' 'delete table ip ikev2_account_policy' | nft -f - ||
             echo '错误: 账号限速规则清理未完成' >&2
+        diagnostics_cleanup || echo '诊断表清理失败' >&2
         rm -f /run/ikev2-policy.sock
     fi
     firewall_cleanup || echo '错误: 项目防火墙清理未完成' >&2
@@ -109,6 +111,7 @@ daemon_wait_ready "$IPSEC_PID" 30
 swanctl --load-all
 swanctl --list-conns
 if [[ "$ACCOUNT_MODE" == managed ]]; then
+    diagnostics_apply /usr/local/lib/ikev2/diagnostics.nft || echo '诊断计数不可用' >&2
     # Open the private account file before setpriv drops DAC capabilities.
     setpriv --bounding-set=-all,+net_admin --no-new-privs ikev2-manager serve \
         "${CONFIG[pool]}" "$saved_settings" < /etc/ikev2/users.txt &
