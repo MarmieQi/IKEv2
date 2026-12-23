@@ -109,19 +109,30 @@ EOF
     } > "$PPTP_OPTIONS_FILE"
     chmod 600 "$PPTP_OPTIONS_FILE"
 
-    if [[ "$account_mode" == managed ]]; then
+    local proxyarp_iface="${config[pptp_proxyarp_iface]:-}"
+    if [[ "$account_mode" == managed || -n "$proxyarp_iface" ]]; then
         mkdir -p "$(dirname "$PPTP_IP_UP_HOOK")" "$(dirname "$PPTP_IP_DOWN_HOOK")"
-        cat > "$PPTP_IP_UP_HOOK" <<'EOF'
+        cat > "$PPTP_IP_UP_HOOK" <<EOF
 #!/bin/bash
 set -euo pipefail
-export IFNAME="$1" IPLOCAL="$4" IPREMOTE="$5" PEER_ADDR="${6:-}"
-exec /usr/local/bin/ikev2-manager hook pptp-up
+export IFNAME="\${1:-\${PPP_IFACE:-}}" IPLOCAL="\${4:-\${PPP_LOCAL:-}}" IPREMOTE="\${5:-\${PPP_REMOTE:-}}" PEER_ADDR="\${6:-\${PPP_IPPARAM:-}}"
+if [[ -n '$proxyarp_iface' && -n "\$IPREMOTE" ]]; then
+    ip -4 neigh replace proxy "\$IPREMOTE" dev '$proxyarp_iface' 2>>/proc/1/fd/2 || true
+fi
+if [[ '$account_mode' == managed ]]; then
+    /usr/local/bin/ikev2-manager hook pptp-up 2>>/proc/1/fd/2
+fi
 EOF
-        cat > "$PPTP_IP_DOWN_HOOK" <<'EOF'
+        cat > "$PPTP_IP_DOWN_HOOK" <<EOF
 #!/bin/bash
 set -euo pipefail
-export IFNAME="$1" IPLOCAL="$4" IPREMOTE="$5" PEER_ADDR="${6:-}"
-exec /usr/local/bin/ikev2-manager hook pptp-down
+export IFNAME="\${1:-\${PPP_IFACE:-}}" IPLOCAL="\${4:-\${PPP_LOCAL:-}}" IPREMOTE="\${5:-\${PPP_REMOTE:-}}" PEER_ADDR="\${6:-\${PPP_IPPARAM:-}}"
+if [[ -n '$proxyarp_iface' && -n "\$IPREMOTE" ]]; then
+    ip -4 neigh del proxy "\$IPREMOTE" dev '$proxyarp_iface' 2>/dev/null || true
+fi
+if [[ '$account_mode' == managed ]]; then
+    /usr/local/bin/ikev2-manager hook pptp-down 2>>/proc/1/fd/2 || true
+fi
 EOF
         chmod 755 "$PPTP_IP_UP_HOOK" "$PPTP_IP_DOWN_HOOK"
     else

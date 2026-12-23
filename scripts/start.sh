@@ -99,6 +99,10 @@ fi
 generate_swanctl_config /etc/swanctl/swanctl.conf CONFIG USER_NAMES USER_HASHES "$ACCOUNT_MODE"
 proxyarp_configure_farp "${CONFIG[mode]}"
 if [[ "${CONFIG[pptp_enabled]}" == true ]]; then
+    CONFIG[pptp_proxyarp_iface]=''
+    if [[ "${CONFIG[mode]}" == proxyarp && -n "${CONFIG[gateway]}" ]]; then
+        CONFIG[pptp_proxyarp_iface]="$(proxyarp_gateway_direct_iface "${CONFIG[gateway]}" 2>/dev/null || true)"
+    fi
     pptp_prepare_config CONFIG "$ACCOUNT_MODE"
 fi
 
