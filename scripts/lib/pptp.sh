@@ -81,6 +81,7 @@ EOF
     {
         cat <<EOF
 name pptpd
+${config[pptp_local_ip]}:
 refuse-pap
 refuse-chap
 refuse-mschap
@@ -90,7 +91,7 @@ lock
 nobsdcomp
 novj
 novjccomp
-nologfd
+logfile /proc/1/fd/1
 mtu 1396
 mru 1396
 lcp-echo-failure 6
