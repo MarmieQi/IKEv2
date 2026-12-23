@@ -5,6 +5,10 @@
 <div class="metric"><span>UDP 500 · IPv4</span><strong>{{.rx500}} 收</strong><small>{{.tx500}} 发</small></div>
 <div class="metric"><span>UDP 4500 · IPv4</span><strong>{{.rx4500}} 收</strong><small>{{.tx4500}} 发</small></div>
 <div class="metric"><span>其中带 IKE 标记</span><strong>{{.ikeIn}} 收</strong><small>{{.ikeOut}} 发</small></div>
+{{if $.PPTPEnabled}}
+<div class="metric"><span>TCP 1723 · PPTP</span><strong>{{.rx1723}} 收</strong><small>{{.tx1723}} 发</small></div>
+<div class="metric"><span>IP 47 · GRE</span><strong>{{.rxGre}} 收</strong><small>{{.txGre}} 发</small></div>
+{{end}}
 </div>
 {{else}}<p role="status">无法读取网络计数，请检查 nftables 诊断表。</p>{{end}}
 {{with .Health}}

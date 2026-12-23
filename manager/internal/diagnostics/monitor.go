@@ -12,19 +12,21 @@ import (
 
 type Event struct{ Time, Stage, ID string }
 type Monitor struct {
-	socket string
-	mu     sync.Mutex
-	online bool
-	events []Event
-	counts map[string]uint64
+	socket      string
+	pptpEnabled bool
+	mu          sync.Mutex
+	online      bool
+	events      []Event
+	counts      map[string]uint64
 }
 type Snapshot struct {
-	Online   bool
-	Recent   []Event
-	Counts   map[string]uint64
-	Packets  map[string]uint64
-	Health   *Health
-	Protocol *Protocol
+	Online      bool
+	PPTPEnabled bool
+	Recent      []Event
+	Counts      map[string]uint64
+	Packets     map[string]uint64
+	Health      *Health
+	Protocol    *Protocol
 }
 
 func Start(ctx context.Context, socket string) *Monitor {
@@ -99,12 +101,31 @@ func (m *Monitor) record(msg, id string) {
 		return
 	}
 }
+func (m *Monitor) SetPPTPEnabled(v bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pptpEnabled = v
+}
+
+// RecordEvent records a pre-sanitized fixed event label (e.g. from PPTP RADIUS).
+func (m *Monitor) RecordEvent(label, id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.counts[label]++
+	if len(m.events) == 50 {
+		m.events = m.events[:49]
+	}
+	m.events = append(m.events, Event{})
+	copy(m.events[1:], m.events)
+	m.events[0] = Event{time.Now().UTC().Format("15:04:05"), label, id}
+}
+
 func (m *Monitor) Snapshot(ctx context.Context) Snapshot {
 	packets := readCounters(ctx)
 	health, protocol := readDaemon(ctx, m.socket)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := Snapshot{Online: m.online, Recent: append([]Event(nil), m.events...), Counts: make(map[string]uint64), Packets: packets, Health: health, Protocol: protocol}
+	out := Snapshot{Online: m.online, PPTPEnabled: m.pptpEnabled, Recent: append([]Event(nil), m.events...), Counts: make(map[string]uint64), Packets: packets, Health: health, Protocol: protocol}
 	for k, v := range m.counts {
 		out.Counts[k] = v
 	}

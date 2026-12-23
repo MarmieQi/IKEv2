@@ -85,6 +85,33 @@ firewall_build() {
         -m policy --dir in --pol ipsec -j TCPMSS --clamp-mss-to-pmtu || return 1
     firewall_iptables -t mangle -I IKEV2_MANGLE_FORWARD 1 -p tcp --tcp-flags SYN,RST SYN "${dst[@]}" \
         -m policy --dir out --pol ipsec -j TCPMSS --clamp-mss-to-pmtu || return 1
+    if [[ "${config[pptp_enabled]:-false}" == true ]]; then
+        local pptp_pool="${config[pptp_pool]}"
+        local -a pptp_src pptp_dst
+        if [[ "$pptp_pool" == *-* ]]; then
+            pptp_src=(-m iprange --src-range "$pptp_pool")
+            pptp_dst=(-m iprange --dst-range "$pptp_pool")
+        else
+            pptp_src=(-s "$pptp_pool")
+            pptp_dst=(-d "$pptp_pool")
+        fi
+        firewall_iptables -t filter -I IKEV2_INPUT 1 -p tcp --dport 1723 -j ACCEPT || return 1
+        firewall_iptables -t filter -I IKEV2_INPUT 1 -p gre -j ACCEPT || return 1
+        firewall_iptables -t filter -I IKEV2_INPUT 1 -i ppp+ "${pptp_src[@]}" -j ACCEPT || return 1
+        firewall_iptables -t filter -I IKEV2_FORWARD 1 -i ppp+ "${pptp_src[@]}" -j ACCEPT || return 1
+        firewall_iptables -t filter -I IKEV2_FORWARD 1 -o ppp+ "${pptp_dst[@]}" \
+            -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT || return 1
+        if [[ "${config[mode]}" == nat ]]; then
+            firewall_iptables -t nat -I IKEV2_POSTROUTING 1 "${pptp_src[@]}" -o "$iface" -j MASQUERADE || return 1
+        else
+            firewall_iptables -t filter -I IKEV2_FORWARD 1 -s "${config[lan]}" -o ppp+ "${pptp_dst[@]}" -j ACCEPT || return 1
+            firewall_iptables -t nat -I IKEV2_POSTROUTING 1 "${pptp_src[@]}" -j ACCEPT || return 1
+        fi
+        firewall_iptables -t mangle -I IKEV2_MANGLE_FORWARD 1 -p tcp --tcp-flags SYN,RST SYN -i ppp+ "${pptp_src[@]}" \
+            -j TCPMSS --clamp-mss-to-pmtu || return 1
+        firewall_iptables -t mangle -I IKEV2_MANGLE_FORWARD 1 -p tcp --tcp-flags SYN,RST SYN -o ppp+ "${pptp_dst[@]}" \
+            -j TCPMSS --clamp-mss-to-pmtu || return 1
+    fi
     # Publish hooks only after all chains have been built successfully.
     firewall_iptables -t filter -I INPUT 1 -m comment --comment "$FIREWALL_OWNER" -j IKEV2_INPUT || return 1
     firewall_iptables -t filter -I FORWARD 1 -m comment --comment "$FIREWALL_OWNER" -j IKEV2_FORWARD || return 1

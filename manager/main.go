@@ -20,6 +20,7 @@ import (
 	"ikev2/manager/internal/accounts"
 	"ikev2/manager/internal/diagnostics"
 	"ikev2/manager/internal/policy"
+	"ikev2/manager/internal/pptp"
 	"ikev2/manager/internal/settings"
 	"ikev2/manager/internal/store"
 	"ikev2/manager/internal/traffic"
@@ -44,6 +45,9 @@ func run(args []string) error {
 	}
 	if len(args) == 2 && args[0] == "hook" {
 		return policy.Hook(args[1])
+	}
+	if len(args) == 5 && args[0] == "pptp-auth" {
+		return runPPTPAuth(args[1], args[2], args[3], args[4])
 	}
 	if len(args) == 3 && args[0] == "pool-config" {
 		db, err := store.Open(database)
@@ -101,9 +105,44 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	controller, err := policy.Start(ctx, gateway, args[1], items)
+	activeSettings := settings.Decode(strings.Split(args[2], "\n"))
+	pptpEnabled := settings.PPTPEnabled(activeSettings)
+	pools := []string{args[1]}
+	if pptpEnabled {
+		if p := settings.PPTPPool(activeSettings); p != "" {
+			pools = append(pools, p)
+		}
+	}
+	controller, err := policy.Start(ctx, gateway, pools, pptpEnabled, items)
 	if err != nil {
 		return err
+	}
+	monitorCtx, stopMonitor := context.WithCancel(context.Background())
+	defer stopMonitor()
+	monitor := diagnostics.Start(monitorCtx, gateway.Socket)
+	monitor.SetPPTPEnabled(pptpEnabled)
+
+	if pptpEnabled {
+		secretBytes, err := os.ReadFile("/run/pptp-radius.secret")
+		if err != nil {
+			return fmt.Errorf("读取 PPTP RADIUS 密钥: %w", err)
+		}
+		pptpGW, err := pptp.Start(pptp.Options{
+			ListenAddr:     "127.0.0.1:1812",
+			Secret:         strings.TrimSpace(string(secretBytes)),
+			Pool:           settings.PPTPPool(activeSettings),
+			Mode:           activeSettings["VPN_MODE"],
+			Accounts:       items,
+			Admit:          controller.Admit,
+			ReleasePending: controller.ReleasePending,
+			OnEvent:        monitor.RecordEvent,
+		})
+		if err != nil {
+			return fmt.Errorf("启动 PPTP 认证服务: %w", err)
+		}
+		defer pptpGW.Close()
+		controller.SetObserver(pptpGW.HandleSessionEvent)
+		controller.SetGateway(&vpn.MultiGateway{Backends: []vpn.Gateway{gateway, pptpGW}})
 	}
 	service := &accounts.Service{Store: db, VPN: controller}
 	if err := service.LoadAtStartup(ctx, items); err != nil {
@@ -122,14 +161,80 @@ func run(args []string) error {
 			log.Printf("退出前刷新流量统计失败: %v", err)
 		}
 	}()
-	monitorCtx, stopMonitor := context.WithCancel(context.Background())
-	defer stopMonitor()
 	return serve(&web.Server{
-		Diagnostics: diagnostics.Start(monitorCtx, gateway.Socket),
-		Accounts:    service, Traffic: tracker, Admin: admin, PasswordHash: password,
-		ActiveSettings:     settings.Decode(strings.Split(args[2], "\n")),
+		Diagnostics:        monitor,
+		Accounts:           service,
+		Traffic:            tracker,
+		Admin:              admin,
+		PasswordHash:       password,
+		ActiveSettings:     activeSettings,
 		ActivePreferredIPs: preferred,
 	})
+}
+
+// runPPTPAuth runs a minimal loopback RADIUS authenticator for file account mode.
+func runPPTPAuth(pool, mode, secretFile, usersFile string) error {
+	secretBytes, err := os.ReadFile(secretFile)
+	if err != nil {
+		return fmt.Errorf("读取 PPTP RADIUS 密钥: %w", err)
+	}
+	file, err := os.Open(usersFile)
+	if err != nil {
+		return fmt.Errorf("读取账号文件: %w", err)
+	}
+	fileAccounts, err := readFileAccounts(file)
+	file.Close()
+	if err != nil {
+		return err
+	}
+	gw, err := pptp.Start(pptp.Options{
+		ListenAddr: "127.0.0.1:1812",
+		Secret:     strings.TrimSpace(string(secretBytes)),
+		Pool:       pool,
+		Mode:       mode,
+		Accounts:   fileAccounts,
+	})
+	if err != nil {
+		return err
+	}
+	defer gw.Close()
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	<-sigCtx.Done()
+	return nil
+}
+
+func readFileAccounts(input io.Reader) ([]store.Account, error) {
+	var result []store.Account
+	scanner := bufio.NewScanner(input)
+	for line := 1; scanner.Scan(); line++ {
+		value := scanner.Text()
+		if line == 1 {
+			value = strings.TrimPrefix(value, "\ufeff")
+		}
+		if trimmed := strings.TrimSpace(value); trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		username, password, ok := strings.Cut(value, ":")
+		if !ok || !accounts.ValidName(username) {
+			return nil, fmt.Errorf("users.txt 第 %d 行必须使用 用户名:密码 格式", line)
+		}
+		var hash []byte
+		var err error
+		if encoded, ok := strings.CutPrefix(password, "{NT}"); ok {
+			hash, err = hex.DecodeString(encoded)
+		} else {
+			hash, err = accounts.PasswordHash(password)
+		}
+		if err != nil || len(hash) != 16 {
+			return nil, fmt.Errorf("users.txt 第 %d 行密码或 NT 哈希无效", line)
+		}
+		result = append(result, store.Account{Name: username, Hash: hash, Enabled: true})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func readAdmin(input io.Reader) (string, []byte, error) {
@@ -254,6 +359,7 @@ func preview(ctx context.Context) error {
 		"VPN_CERT_FILE": "server.crt", "VPN_KEY_FILE": "server.key",
 		"VPN_DNS": "1.1.1.1,8.8.8.8", "VPN_ROUTES": "0.0.0.0/0",
 		"NAT_POOL": "10.66.0.0/24", "PROXYARP_POOL": "192.168.0.201-192.168.0.210",
+		"PPTP_ENABLED": "true", "PPTP_NAT_POOL": "10.67.0.0/24",
 	})
 	if err != nil {
 		return err
@@ -269,8 +375,9 @@ func preview(ctx context.Context) error {
 		return err
 	}
 	gateway := &previewVPN{items: []vpn.Session{
-		{ID: "1", Account: "home-admin", Address: "192.168.0.201", Peer: "203.0.113.24"},
-		{ID: "2", Account: "studio", Address: "192.168.0.202", Peer: "198.51.100.18"},
+		{ID: "1", Protocol: "ikev2", Account: "home-admin", Address: "192.168.0.201", Peer: "203.0.113.24"},
+		{ID: "2", Protocol: "ikev2", Account: "studio", Address: "192.168.0.202", Peer: "198.51.100.18"},
+		{ID: "ppp0", Protocol: "pptp", Account: "travel", Address: "10.67.0.10", Peer: "198.51.100.42"},
 	}}
 	now := time.Now()
 	const gb = uint64(1 << 30)

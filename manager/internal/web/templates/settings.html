@@ -67,6 +67,25 @@
         <small>填写发往局域网以外的 VPN 流量的下一跳。网关必须与宿主机直连，地址位于局域网内、地址池外，且与宿主机地址不同。网关需支持转发，并提供 NAT 或正确的回程路由。留空使用宿主机原有路由。</small></div>
     </div>
   </fieldset>
+  <fieldset>
+    <legend>PPTP 协议（兼容模式）</legend>
+    <div class="settings-grid">
+      <div><label for="pptp-enabled">PPTP 服务</label>
+        <select id="pptp-enabled" name="PPTP_ENABLED">
+          <option value="false" {{if ne .Settings.PPTP_ENABLED "true"}}selected{{end}}>关闭（推荐）</option>
+          <option value="true" {{if eq .Settings.PPTP_ENABLED "true"}}selected{{end}}>启用</option>
+        </select>
+        <small>与 IKEv2 共用账号、并发上限与限速。强制 MS-CHAPv2 + MPPE-128，但安全性仍弱于 IKEv2；路由器需转发 TCP 1723 与 GRE（协议 47）。</small></div>
+      <div data-vpn-mode="nat" {{if eq .Settings.VPN_MODE "proxyarp"}}hidden{{end}}>
+        <label for="pptp-nat-pool">PPTP NAT 地址池</label>
+        <input id="pptp-nat-pool" name="PPTP_NAT_POOL" value="{{.Settings.PPTP_NAT_POOL}}" placeholder="10.67.0.0/24" autocomplete="off" spellcheck="false">
+        <small>留空使用 10.67.0.0/24（首地址保留为服务端本地 IP），须与 IKEv2 NAT 地址池不重叠。</small></div>
+      <div data-vpn-mode="proxyarp" {{if ne .Settings.VPN_MODE "proxyarp"}}hidden{{end}}>
+        <label for="pptp-proxy-pool">PPTP Proxy ARP 地址池</label>
+        <input id="pptp-proxy-pool" name="PPTP_PROXYARP_POOL" value="{{.Settings.PPTP_PROXYARP_POOL}}" placeholder="192.168.0.211-192.168.0.220" autocomplete="off" spellcheck="false">
+        <small>Proxy ARP 模式启用 PPTP 时必填；须位于 LAN 内且与 IKEv2 地址池、网关和已有设备不重叠。</small></div>
+    </div>
+  </fieldset>
   <footer><button class="button primary" type="submit">保存设置</button></footer>
 </form>
 {{end}}

@@ -20,6 +20,113 @@ func Pool(values map[string]string) string {
 	return defaultPool
 }
 
+func PPTPEnabled(values map[string]string) bool {
+	return values["PPTP_ENABLED"] == "true"
+}
+
+func PPTPPool(values map[string]string) string {
+	if values["VPN_MODE"] == "proxyarp" {
+		return values["PPTP_PROXYARP_POOL"]
+	}
+	if values["PPTP_NAT_POOL"] != "" {
+		return values["PPTP_NAT_POOL"]
+	}
+	return "10.67.0.0/24"
+}
+
+func PoolsOverlap(a, b string) (bool, error) {
+	ra, err := usableRange(a)
+	if err != nil {
+		return false, err
+	}
+	rb, err := usableRange(b)
+	if err != nil {
+		return false, err
+	}
+	return ra.first <= rb.last && rb.first <= ra.last, nil
+}
+
+// PPTPUsableRange returns the client-allocatable range [first, last] and the
+// server local IP (in NAT mode, the first usable address of the pool is reserved
+// as pptpd localip; in Proxy ARP mode localIP is invalid because the host LAN IP is used).
+func PPTPUsableRange(pool, mode string) (first, last, localIP netip.Addr, err error) {
+	bounds, err := usableRange(pool)
+	if err != nil {
+		return netip.Addr{}, netip.Addr{}, netip.Addr{}, err
+	}
+	if mode != "proxyarp" {
+		if bounds.last <= bounds.first {
+			return netip.Addr{}, netip.Addr{}, netip.Addr{}, fmt.Errorf("PPTP NAT 地址池 %s 至少需要 2 个可用地址（含服务端本地地址）", pool)
+		}
+		return address(bounds.first + 1), address(bounds.last), address(bounds.first), nil
+	}
+	return address(bounds.first), address(bounds.last), netip.Addr{}, nil
+}
+
+func ValidatePPTPPreferredIPs(pool, mode string, preferred map[string]string) error {
+	if len(preferred) == 0 {
+		return nil
+	}
+	if pool == "" {
+		return fmt.Errorf("未配置 PPTP 地址池，无法设置 PPTP 优先 IP")
+	}
+	firstAddr, lastAddr, _, err := PPTPUsableRange(pool, mode)
+	if err != nil {
+		return err
+	}
+	first, last := number(firstAddr), number(lastAddr)
+	owners := make(map[uint32]string, len(preferred))
+	for name, value := range preferred {
+		ip := ipv4(value)
+		if !ip.IsValid() || number(ip) < first || number(ip) > last {
+			return fmt.Errorf("账号 %s 的 PPTP 优先 IP %s 不在 PPTP 可分配地址池内", name, value)
+		}
+		n := number(ip)
+		if owner, exists := owners[n]; exists {
+			return fmt.Errorf("账号 %s 和 %s 不能使用同一个 PPTP 优先 IP %s", owner, name, value)
+		}
+		owners[n] = name
+	}
+	if uint64(len(preferred)) > uint64(last)-uint64(first)+1 {
+		return fmt.Errorf("PPTP 优先 IP 数量超出地址池容量")
+	}
+	return nil
+}
+
+func validateProxyARPPool(pptpPool, lanSpec, gateway, ikePool string) error {
+	bounds, err := usableRange(pptpPool)
+	if err != nil {
+		return err
+	}
+	if lanSpec == "" {
+		ikeBounds, err := usableRange(ikePool)
+		if err != nil {
+			return err
+		}
+		first := address(ikeBounds.first).As4()
+		lanSpec = fmt.Sprintf("%d.%d.%d.0/24", first[0], first[1], first[2])
+	}
+	lanPrefix := cidr(lanSpec)
+	if !lanPrefix.IsValid() {
+		return fmt.Errorf("局域网网段 %s 无效", lanSpec)
+	}
+	lanFirst := number(lanPrefix.Addr())
+	lanLast := lanFirst | (^uint32(0) >> max(1, lanPrefix.Bits()))
+	if bounds.first <= lanFirst || bounds.last >= lanLast {
+		return fmt.Errorf("PPTP 地址池必须在局域网网段 %s 内，且不能包含网络地址或广播地址", lanSpec)
+	}
+	if gateway != "" {
+		gw := ipv4(gateway)
+		if gw.IsValid() {
+			n := number(gw)
+			if n >= bounds.first && n <= bounds.last {
+				return fmt.Errorf("PPTP 地址池不能包含网关地址 %s", gateway)
+			}
+		}
+	}
+	return nil
+}
+
 type poolRange struct{ first, last uint32 }
 
 func number(address netip.Addr) uint32 {

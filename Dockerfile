@@ -16,6 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libcharon-extauth-plugins \
     libstrongswan-extra-plugins \
     libstrongswan-standard-plugins \
+    pptpd \
+    ppp \
     iproute2 \
     iputils-ping \
     iptables \
@@ -63,6 +65,9 @@ RUN chmod +x /start.sh \
     && test -f /usr/lib/ipsec/plugins/libstrongswan-farp.so \
     && test -f /usr/lib/ipsec/plugins/libstrongswan-openssl.so \
     && test -f /usr/lib/ipsec/plugins/libstrongswan-gcm.so \
+    && command -v pptpd >/dev/null \
+    && command -v pppd >/dev/null \
+    && test -n "$(find /usr/lib/pppd -name radius.so 2>/dev/null)" \
     && bash /tmp/ikev2-test-strongswan-config.sh \
     && rm /tmp/ikev2-test-strongswan-config.sh /etc/swanctl/swanctl.conf
 

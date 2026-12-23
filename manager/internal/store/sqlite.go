@@ -12,11 +12,12 @@ import (
 
 type Account struct {
 	Limits
-	Name        string
-	Hash        []byte
-	Enabled     bool
-	Pending     bool
-	PreferredIP string
+	Name            string
+	Hash            []byte
+	Enabled         bool
+	Pending         bool
+	PreferredIP     string
+	PPTPPreferredIP string
 }
 
 type Limits struct {
@@ -41,6 +42,10 @@ CREATE TABLE IF NOT EXISTS preferred_ips (
     name TEXT PRIMARY KEY COLLATE NOCASE REFERENCES accounts(name),
     address TEXT NOT NULL UNIQUE
 );
+CREATE TABLE IF NOT EXISTS pptp_preferred_ips (
+    name TEXT PRIMARY KEY COLLATE NOCASE REFERENCES accounts(name),
+    address TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS vpn_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     configuration TEXT NOT NULL
@@ -52,10 +57,20 @@ CREATE TABLE IF NOT EXISTS traffic_daily (
     download_bytes INTEGER NOT NULL DEFAULT 0 CHECK (download_bytes >= 0),
     PRIMARY KEY (account, day)
 );
-CREATE INDEX IF NOT EXISTS idx_traffic_daily_day ON traffic_daily(day);`
+CREATE INDEX IF NOT EXISTS idx_traffic_daily_day ON traffic_daily(day);
+CREATE TABLE IF NOT EXISTS admin_sessions (
+    token_hash TEXT PRIMARY KEY,
+    admin TEXT NOT NULL,
+    password_digest BLOB NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);`
 
 const selectAccount = `SELECT accounts.name, nt_hash, enabled, pending, max_sessions, upload_mbps, download_mbps,
-    COALESCE(preferred_ips.address, '') FROM accounts LEFT JOIN preferred_ips ON preferred_ips.name = accounts.name`
+    COALESCE(preferred_ips.address, ''), COALESCE(pptp_preferred_ips.address, '')
+    FROM accounts
+    LEFT JOIN preferred_ips ON preferred_ips.name = accounts.name
+    LEFT JOIN pptp_preferred_ips ON pptp_preferred_ips.name = accounts.name`
 
 func Open(path string) (*Store, error) {
 	dsn := ":memory:"
@@ -117,7 +132,7 @@ func (s *Store) Accounts(ctx context.Context) ([]Account, error) {
 	var accounts []Account
 	for rows.Next() {
 		var account Account
-		if err := rows.Scan(&account.Name, &account.Hash, &account.Enabled, &account.Pending, &account.MaxSessions, &account.UploadMbps, &account.DownloadMbps, &account.PreferredIP); err != nil {
+		if err := rows.Scan(&account.Name, &account.Hash, &account.Enabled, &account.Pending, &account.MaxSessions, &account.UploadMbps, &account.DownloadMbps, &account.PreferredIP, &account.PPTPPreferredIP); err != nil {
 			return nil, err
 		}
 		accounts = append(accounts, account)
@@ -128,7 +143,7 @@ func (s *Store) Accounts(ctx context.Context) ([]Account, error) {
 func (s *Store) Account(ctx context.Context, name string) (Account, error) {
 	var account Account
 	err := s.db.QueryRowContext(ctx, selectAccount+" WHERE accounts.name = ?", name).
-		Scan(&account.Name, &account.Hash, &account.Enabled, &account.Pending, &account.MaxSessions, &account.UploadMbps, &account.DownloadMbps, &account.PreferredIP)
+		Scan(&account.Name, &account.Hash, &account.Enabled, &account.Pending, &account.MaxSessions, &account.UploadMbps, &account.DownloadMbps, &account.PreferredIP, &account.PPTPPreferredIP)
 	return account, err
 }
 
@@ -163,6 +178,9 @@ func (s *Store) DeleteAccount(ctx context.Context, name string) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, "DELETE FROM preferred_ips WHERE name = ?", name); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM pptp_preferred_ips WHERE name = ?", name); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM accounts WHERE name = ?", name); err != nil {

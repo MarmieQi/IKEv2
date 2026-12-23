@@ -31,8 +31,35 @@ func TestConcurrentAdmission(t *testing.T) {
 	}
 }
 
+func TestCrossProtocolSharedLimitAndNFTRules(t *testing.T) {
+	p := &Controller{
+		pools:       []string{"10.66.0.0/24", "10.67.0.0/24"},
+		pptpEnabled: true,
+		accounts:    map[string]store.Account{"alice": {Enabled: true, Limits: store.Limits{MaxSessions: 1}}},
+		pending:     make(map[string]reservation),
+		active:      make(map[netip.Addr]link),
+	}
+	if err := p.Admit("alice", "ikev2", "1"); err != nil {
+		t.Fatalf("first IKEv2 admission failed: %v", err)
+	}
+	if err := p.Admit("alice", "pptp", "10.67.0.2"); err == nil {
+		t.Fatal("PPTP admission should share MaxSessions limit with IKEv2")
+	}
+	rules := p.baseRules()
+	for _, want := range []string{
+		`ip saddr 10.66.0.0/24 drop;`,
+		`ip saddr 10.67.0.0/24 drop;`,
+		`iifname "ppp*" jump from_vpn;`,
+		`oifname "ppp*" jump to_vpn;`,
+	} {
+		if !strings.Contains(rules, want) {
+			t.Fatalf("baseRules missing %q:\n%s", want, rules)
+		}
+	}
+}
+
 func TestSharedRateRules(t *testing.T) {
-	p := &Controller{pool: "192.168.0.201-192.168.0.250"}
+	p := &Controller{pools: []string{"192.168.0.201-192.168.0.250"}}
 	first := netip.MustParseAddr("192.168.0.201")
 	second := netip.MustParseAddr("192.168.0.202")
 	other := netip.MustParseAddr("192.168.0.203")

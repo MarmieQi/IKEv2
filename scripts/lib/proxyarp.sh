@@ -100,8 +100,8 @@ proxyarp_gateway_cleanup() {
 }
 
 proxyarp_gateway_apply() {
-    local pool="$1" lan="$2" gateway="$3"
-    local bounds first last lan_first lan_last gateway_number route iface prefix existing local_ip local_number prio default_route default_gw
+    local pool="$1" lan="$2" gateway="$3" extra_pool="${4:-}"
+    local bounds first last lan_first lan_last gateway_number route iface prefix existing local_ip local_number prio default_route default_gw item_pool
     [[ -n "$gateway" ]] || return 0
 
     bounds="$(ipv4_pool_bounds "$pool")" || \
@@ -117,6 +117,16 @@ proxyarp_gateway_apply() {
     (( gateway_number > lan_first && gateway_number < lan_last &&
         (gateway_number < first || gateway_number > last) )) || \
         { proxyarp_error '网关必须是同 LAN 的可用地址，且不能位于 VPN 地址池内'; return 1; }
+    if [[ -n "$extra_pool" ]]; then
+        local extra_bounds extra_first extra_last
+        extra_bounds="$(ipv4_pool_bounds "$extra_pool")" || \
+            { proxyarp_error "无效或未对齐的扩展地址池: $extra_pool"; return 1; }
+        read -r extra_first extra_last <<< "$extra_bounds"
+        (( extra_first > lan_first && extra_last < lan_last )) || \
+            { proxyarp_error '扩展地址池必须完全位于 LAN 内，且不能包含 LAN 网络地址或广播地址'; return 1; }
+        (( gateway_number < extra_first || gateway_number > extra_last )) || \
+            { proxyarp_error '网关不能位于扩展地址池内'; return 1; }
+    fi
 
     while IFS= read -r local_ip; do
         local_number="$(ipv4_number "$local_ip")" || return 1
@@ -162,11 +172,13 @@ proxyarp_gateway_apply() {
     # default (0.0.0.0/0) so internet traffic falls through to table 20162 at 219.
     # Priority 219 precedes strongSwan's default rule at 220, while local delivery
     # remains first. Source matching leaves host traffic and outer IKE untouched.
-    while IFS= read -r prefix; do
-        ip -4 rule add priority "$PROXYARP_BYPASS_PRIORITY" from "$prefix" \
-            table main suppress_prefixlength 0 protocol "$PROXYARP_ROUTE_PROTOCOL" || return 1
-        ip -4 rule add priority "$PROXYARP_RULE_PRIORITY" from "$prefix" \
-            table "$PROXYARP_ROUTE_TABLE" protocol "$PROXYARP_ROUTE_PROTOCOL" || return 1
-    done < <(ipv4_pool_prefixes "$pool")
+    for item_pool in "$pool" ${extra_pool:+"$extra_pool"}; do
+        while IFS= read -r prefix; do
+            ip -4 rule add priority "$PROXYARP_BYPASS_PRIORITY" from "$prefix" \
+                table main suppress_prefixlength 0 protocol "$PROXYARP_ROUTE_PROTOCOL" || return 1
+            ip -4 rule add priority "$PROXYARP_RULE_PRIORITY" from "$prefix" \
+                table "$PROXYARP_ROUTE_TABLE" protocol "$PROXYARP_ROUTE_PROTOCOL" || return 1
+        done < <(ipv4_pool_prefixes "$item_pool")
+    done
     echo "Proxy ARP 网关: $gateway (LAN 网卡: $iface, 路由表: $PROXYARP_ROUTE_TABLE)"
 }

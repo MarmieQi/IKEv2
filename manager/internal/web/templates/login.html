@@ -12,9 +12,9 @@
     <section class="login-card" aria-labelledby="login-title">
       <h1 id="login-title">管理员登录</h1>
       {{if .Error}}<div class="message error" role="alert">{{.Error}}</div>{{end}}
-      <form method="post" action="/login">
-        <label>用户名<input name="username" autocomplete="username" required autofocus></label>
-        <label>密码<input name="password" type="password" autocomplete="current-password" required></label>
+      <form method="post" action="/login" autocomplete="on">
+        <label>用户名<input id="login-username" name="username" autocomplete="username" required autofocus></label>
+        <label>密码<input id="login-password" name="password" type="password" autocomplete="current-password" required></label>
         <button class="button primary">登录</button>
       </form>
       {{if .Preview}}

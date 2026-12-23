@@ -41,11 +41,25 @@ func (p *Controller) baseRules() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "add table ip %s\ndelete table ip %s\ntable ip %s {\n", table, table, table)
 	b.WriteString(" map upload { type ipv4_addr : verdict; }\n map download { type ipv4_addr : verdict; }\n")
-	fmt.Fprintf(&b, " chain from_vpn { ip saddr vmap @upload; ip saddr %s drop; }\n", p.pool)
-	fmt.Fprintf(&b, " chain to_vpn { ip daddr vmap @download; ip daddr %s drop; }\n", p.pool)
-	b.WriteString(" chain input { type filter hook input priority -1; policy accept; meta ipsec exists jump from_vpn; }\n")
-	b.WriteString(" chain output { type filter hook output priority -1; policy accept; rt ipsec exists jump to_vpn; }\n")
-	b.WriteString(" chain forward { type filter hook forward priority -1; policy accept; meta ipsec exists jump from_vpn; rt ipsec exists jump to_vpn; }\n")
+	b.WriteString(" chain from_vpn { ip saddr vmap @upload;")
+	for _, pool := range p.pools {
+		fmt.Fprintf(&b, " ip saddr %s drop;", pool)
+	}
+	b.WriteString(" }\n")
+	b.WriteString(" chain to_vpn { ip daddr vmap @download;")
+	for _, pool := range p.pools {
+		fmt.Fprintf(&b, " ip daddr %s drop;", pool)
+	}
+	b.WriteString(" }\n")
+	if p.pptpEnabled {
+		b.WriteString(" chain input { type filter hook input priority -1; policy accept; meta ipsec exists jump from_vpn; iifname \"ppp*\" jump from_vpn; }\n")
+		b.WriteString(" chain output { type filter hook output priority -1; policy accept; rt ipsec exists jump to_vpn; oifname \"ppp*\" jump to_vpn; }\n")
+		b.WriteString(" chain forward { type filter hook forward priority -1; policy accept; meta ipsec exists jump from_vpn; rt ipsec exists jump to_vpn; iifname \"ppp*\" jump from_vpn; oifname \"ppp*\" jump to_vpn; }\n")
+	} else {
+		b.WriteString(" chain input { type filter hook input priority -1; policy accept; meta ipsec exists jump from_vpn; }\n")
+		b.WriteString(" chain output { type filter hook output priority -1; policy accept; rt ipsec exists jump to_vpn; }\n")
+		b.WriteString(" chain forward { type filter hook forward priority -1; policy accept; meta ipsec exists jump from_vpn; rt ipsec exists jump to_vpn; }\n")
+	}
 	b.WriteString("}\n")
 	return b.String()
 }

@@ -1,17 +1,24 @@
 #!/bin/bash
 set -euo pipefail
 
-for module in runtime-config network-config certificates users strongswan proxyarp firewall diagnostics daemon; do
+for module in runtime-config network-config certificates users strongswan proxyarp firewall diagnostics daemon pptp; do
     source "/usr/local/lib/ikev2/$module.sh"
 done
 
 configure_ike_capacity "${IKEV2_BLOCK_THRESHOLD:-5}" /etc/strongswan.d/ikev2-capacity.conf
 IPSEC_PID=''
 MANAGER_PID=''
+PPTPD_PID=''
+PPTP_AUTH_PID=''
 cleanup() {
     local status=$?
     trap - EXIT TERM INT
     rm -f /run/ikev2.ready
+    pptp_stop "$PPTPD_PID"
+    if [[ -n "$PPTP_AUTH_PID" ]]; then
+        kill "$PPTP_AUTH_PID" 2>/dev/null || true
+        wait "$PPTP_AUTH_PID" 2>/dev/null || true
+    fi
     daemon_stop "$IPSEC_PID"
     if [[ -n "$MANAGER_PID" ]]; then
         kill "$MANAGER_PID" 2>/dev/null || true
@@ -61,6 +68,9 @@ if [[ "$ACCOUNT_MODE" == file ]]; then
     users_validate /etc/ikev2/users.txt
 fi
 firewall_preflight
+if [[ "${CONFIG[pptp_enabled]}" == true ]]; then
+    pptp_preflight
+fi
 if [[ "${CONFIG[mode]}" == proxyarp && -n "${CONFIG[gateway]}" ]]; then
     proxyarp_gateway_wait_ready "${CONFIG[gateway]}" "${IKEV2_GATEWAY_WAIT_SECONDS:-}"
 fi
@@ -88,6 +98,9 @@ EOF
 fi
 generate_swanctl_config /etc/swanctl/swanctl.conf CONFIG USER_NAMES USER_HASHES "$ACCOUNT_MODE"
 proxyarp_configure_farp "${CONFIG[mode]}"
+if [[ "${CONFIG[pptp_enabled]}" == true ]]; then
+    pptp_prepare_config CONFIG "$ACCOUNT_MODE"
+fi
 
 for module in xfrm_user xfrm_interface esp4 esp6 xfrm_algo; do modprobe "$module" || true; done
 ip xfrm state >/dev/null
@@ -97,13 +110,17 @@ sysctl -w net.ipv4.ip_forward=1
 proxyarp_gateway_cleanup
 firewall_apply CONFIG "$PUBLIC_IFACE"
 if [[ "${CONFIG[mode]}" == proxyarp ]]; then
-    proxyarp_gateway_apply "${CONFIG[pool]}" "${CONFIG[lan]}" "${CONFIG[gateway]}"
+    proxyarp_gateway_apply "${CONFIG[pool]}" "${CONFIG[lan]}" "${CONFIG[gateway]}" "${CONFIG[pptp_pool]}"
     if [[ -n "${CONFIG[gateway]}" && "${CONFIG[routes]}" != 0.0.0.0/0 ]]; then
         echo '提示: 网关仅影响已进入 VPN 的流量；全局上网需配置 VPN_ROUTES 和客户端全隧道'
     fi
 fi
 printf '运行模式: %s\nVPN_POOL: %s\nVPN_DNS: %s\nVPN_LOCAL_TS: %s\n公网网卡: %s\n' \
     "${CONFIG[mode]}" "${CONFIG[pool]}" "${CONFIG[dns]}" "${CONFIG[routes]}" "$PUBLIC_IFACE"
+if [[ "${CONFIG[pptp_enabled]}" == true ]]; then
+    printf 'PPTP: 已启用\nPPTP_POOL: %s\nPPTP_LOCAL_IP: %s\n' \
+        "${CONFIG[pptp_pool]}" "${CONFIG[pptp_local_ip]}"
+fi
 
 ipsec start --nofork &
 IPSEC_PID=$!
@@ -111,14 +128,33 @@ daemon_wait_ready "$IPSEC_PID" 30
 swanctl --load-all
 swanctl --list-conns
 if [[ "$ACCOUNT_MODE" == managed ]]; then
-    diagnostics_apply /usr/local/lib/ikev2/diagnostics.nft || echo '诊断计数不可用' >&2
+    diagnostics_apply /usr/local/lib/ikev2/diagnostics.nft "${CONFIG[pptp_enabled]}" || echo '诊断计数不可用' >&2
     # Open the private account file before setpriv drops DAC capabilities.
-    setpriv --bounding-set=-all,+net_admin --no-new-privs ikev2-manager serve \
+    setpriv --bounding-set=-all,+net_admin,+kill --no-new-privs ikev2-manager serve \
         "${CONFIG[pool]}" "$saved_settings" < /etc/ikev2/users.txt &
     MANAGER_PID=$!
-    wait -n "$IPSEC_PID" "$MANAGER_PID"
+    if [[ "${CONFIG[pptp_enabled]}" == true ]]; then
+        pptpd --fg --conf "$PPTP_CONF_FILE" &
+        PPTPD_PID=$!
+        pptp_wait_ready "$PPTPD_PID" 15
+        wait -n "$IPSEC_PID" "$MANAGER_PID" "$PPTPD_PID"
+    else
+        wait -n "$IPSEC_PID" "$MANAGER_PID"
+    fi
 else
-    touch /run/ikev2.ready
-    echo 'IKEv2 已就绪'
-    wait "$IPSEC_PID"
+    if [[ "${CONFIG[pptp_enabled]}" == true ]]; then
+        ikev2-manager pptp-auth "${CONFIG[pptp_pool]}" "${CONFIG[mode]}" \
+            "$PPTP_RADIUS_SECRET_FILE" /etc/ikev2/users.txt &
+        PPTP_AUTH_PID=$!
+        pptpd --fg --conf "$PPTP_CONF_FILE" &
+        PPTPD_PID=$!
+        pptp_wait_ready "$PPTPD_PID" 15
+        touch /run/ikev2.ready
+        echo 'IKEv2 + PPTP 已就绪'
+        wait -n "$IPSEC_PID" "$PPTP_AUTH_PID" "$PPTPD_PID"
+    else
+        touch /run/ikev2.ready
+        echo 'IKEv2 已就绪'
+        wait "$IPSEC_PID"
+    fi
 fi

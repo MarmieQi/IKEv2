@@ -16,6 +16,12 @@ import (
 var Keys = [...]string{
 	"VPN_DOMAIN", "VPN_MODE", "VPN_CERT_FILE", "VPN_KEY_FILE",
 	"VPN_DNS", "VPN_ROUTES", "NAT_POOL", "PROXYARP_POOL", "PROXYARP_LAN", "PROXYARP_GATEWAY",
+	"PPTP_ENABLED", "PPTP_NAT_POOL", "PPTP_PROXYARP_POOL",
+}
+
+var legacyRequiredKeys = [...]string{
+	"VPN_DOMAIN", "VPN_MODE", "VPN_CERT_FILE", "VPN_KEY_FILE",
+	"VPN_DNS", "VPN_ROUTES", "NAT_POOL", "PROXYARP_POOL", "PROXYARP_LAN", "PROXYARP_GATEWAY",
 }
 
 var domain = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$`)
@@ -63,16 +69,42 @@ func Parse(input store.VPNSettings) (store.VPNSettings, error) {
 		}
 		values[key] = strings.Join(items, ",")
 	}
-	for _, key := range []string{"NAT_POOL", "PROXYARP_POOL"} {
+	for _, key := range []string{"NAT_POOL", "PROXYARP_POOL", "PPTP_NAT_POOL", "PPTP_PROXYARP_POOL"} {
 		if values[key] != "" && !validPool(values[key]) {
 			return values, fmt.Errorf("%s 必须是对齐的 IPv4 CIDR 或起始 IP-结束 IP。", key)
 		}
+	}
+	if values["PPTP_ENABLED"] == "" {
+		values["PPTP_ENABLED"] = "false"
+	}
+	if values["PPTP_ENABLED"] != "true" && values["PPTP_ENABLED"] != "false" {
+		return values, errors.New("PPTP_ENABLED 只能是 true 或 false。")
 	}
 	if value := values["PROXYARP_LAN"]; value != "" && !cidr(value).IsValid() {
 		return values, errors.New("局域网网段必须是对齐的 IPv4 CIDR。")
 	}
 	if value := values["PROXYARP_GATEWAY"]; value != "" && !ipv4(value).IsValid() {
 		return values, errors.New("网关必须是 IPv4 地址。")
+	}
+	if values["PPTP_ENABLED"] == "true" {
+		ikePool := Pool(values)
+		pptpPool := PPTPPool(values)
+		if pptpPool == "" {
+			return values, errors.New("Proxy ARP 模式启用 PPTP 时必须填写 PPTP_PROXYARP_POOL。")
+		}
+		if overlap, err := PoolsOverlap(ikePool, pptpPool); err != nil {
+			return values, err
+		} else if overlap {
+			return values, errors.New("PPTP 地址池不能与 IKEv2 地址池重叠。")
+		}
+		if _, _, _, err := PPTPUsableRange(pptpPool, values["VPN_MODE"]); err != nil {
+			return values, err
+		}
+		if values["VPN_MODE"] == "proxyarp" {
+			if err := validateProxyARPPool(pptpPool, values["PROXYARP_LAN"], values["PROXYARP_GATEWAY"], ikePool); err != nil {
+				return values, err
+			}
+		}
 	}
 	return values, nil
 }
@@ -123,8 +155,22 @@ func Encode(values store.VPNSettings) []string {
 
 func LoadOrSeed(ctx context.Context, db *store.Store, loadInitial func() (store.VPNSettings, error)) (store.VPNSettings, error) {
 	saved, err := db.VPNSettings(ctx)
-	if err == nil && len(saved) != len(Keys) {
-		return nil, errors.New("数据库中的 VPN 设置不完整")
+	if err == nil {
+		for _, key := range legacyRequiredKeys {
+			if _, ok := saved[key]; !ok {
+				return nil, errors.New("数据库中的 VPN 设置不完整")
+			}
+		}
+		// Backfill newly added optional keys so existing databases upgrade seamlessly.
+		if _, ok := saved["PPTP_ENABLED"]; !ok || saved["PPTP_ENABLED"] == "" {
+			saved["PPTP_ENABLED"] = "false"
+		}
+		for _, key := range []string{"PPTP_NAT_POOL", "PPTP_PROXYARP_POOL"} {
+			if _, ok := saved[key]; !ok {
+				saved[key] = ""
+			}
+		}
+		return saved, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return saved, err

@@ -67,6 +67,15 @@ bob:另一个密码
 转换采用文件锁和原子替换；配置错误、转换失败或检测到并发编辑时不覆盖原文件，不生成明文备份。
 运行时生成的 strongSwan 配置也只包含哈希，不保存明文密码。
 
+## PPTP 兼容模式（可选）
+
+如需兼容仅支持 PPTP 的老旧设备或路由器，可在管理后台「VPN 设置」或 `.env` 中设置 `PPTP_ENABLED=true` 启用。
+
+- 与 IKEv2 **共用同一套账号（NT 哈希，磁盘零明文）、并发连接数上限、上下行限速与流量统计**，同时支持 `managed` 和 `file` 模式以及 `nat` / `proxyarp`（含旁路由）模式。
+- 路由器需转发 **TCP 1723** 与 **IP 协议 47（GRE）** 到宿主机；宿主机内核需支持 `/dev/ppp` 与 `ppp_mppe`。
+- NAT 模式默认使用独立池 `PPTP_NAT_POOL=10.67.0.0/24`；Proxy ARP 模式需配置不与 `PROXYARP_POOL` 重叠的 `PPTP_PROXYARP_POOL`。
+- 服务端强制要求 `MS-CHAPv2` + `MPPE-128` 加密（拒绝 PAP/CHAP/明文回退），但 PPTP 密码学强度仍弱于 IKEv2，现代设备建议优先使用 IKEv2。
+
 ## 修改配置
 
 修改 `.env`、账号或证书后执行：
@@ -166,6 +175,7 @@ IKEv2/
 │       ├── certificates.sh      # 证书身份、有效期、私钥匹配与证书链
 │       ├── users.sh             # 账号校验、NT 哈希和原子写回
 │       ├── strongswan.sh        # 生成连接配置与哈希凭据
+│       ├── pptp.sh              # PPTP 配置、RADIUS 桥接与生命周期
 │       ├── proxyarp.sh          # ARP 与旁路由策略路由
 │       ├── firewall.sh          # 项目专属防火墙链及清理
 │       └── daemon.sh            # 守护进程就绪检查与停止

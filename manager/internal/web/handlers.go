@@ -2,10 +2,8 @@ package web
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
 	"embed"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html/template"
@@ -42,9 +40,9 @@ type Server struct {
 	ActivePreferredIPs map[string]string
 	RequestRestart     func()
 	sessionMu          sync.Mutex
-	sessions           map[string]time.Time
+	authStore          *authSessions
 	loginMu            sync.Mutex
-	nextLogin          time.Time
+	limiter            *loginRateLimiter
 }
 
 type row struct {
@@ -282,17 +280,12 @@ func (s *Server) auth(next http.Handler) http.HandlerFunc {
 	}
 }
 
-const sessionCookie = "ikev2_admin"
-const sessionLifetime = 8 * time.Hour
-
 func (s *Server) authenticated(r *http.Request) bool {
 	cookie, err := r.Cookie(sessionCookie)
 	if err != nil {
 		return false
 	}
-	s.sessionMu.Lock()
-	defer s.sessionMu.Unlock()
-	return time.Now().Before(s.sessions[cookie.Value])
+	return s.ensureAuth().valid(cookie.Value)
 }
 
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
@@ -308,16 +301,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "表单无效", 400)
 		return
 	}
-	s.loginMu.Lock()
-	if time.Now().Before(s.nextLogin) {
-		s.loginMu.Unlock()
-		w.Header().Set("Retry-After", "2")
+	ip := clientIP(r)
+	if !s.ensureLimiter().allow(ip, time.Now()) {
+		w.Header().Set("Retry-After", "60")
 		w.WriteHeader(http.StatusTooManyRequests)
-		render(w, "login.html", page{Preview: s.Preview, Error: "请求过快，请稍后重试。"})
+		render(w, "login.html", page{Preview: s.Preview, Error: "登录尝试过于频繁，请稍后再试。"})
 		return
 	}
-	s.nextLogin = time.Now().Add(2 * time.Second)
-	s.loginMu.Unlock()
 	hash, err := accounts.PasswordHash(r.PostForm.Get("password"))
 	valid := err == nil && subtle.ConstantTimeCompare(s.PasswordHash, hash) == 1
 	if !valid || r.PostForm.Get("username") != s.Admin {
@@ -325,35 +315,37 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		render(w, "login.html", page{Preview: s.Preview, Error: "用户名或密码错误。"})
 		return
 	}
-	var random [32]byte
-	rand.Read(random[:])
-	token := base64.RawURLEncoding.EncodeToString(random[:])
-	now := time.Now()
-	s.sessionMu.Lock()
-	if s.sessions == nil {
-		s.sessions = make(map[string]time.Time)
-	}
-	for id, expires := range s.sessions {
-		if !now.Before(expires) {
-			delete(s.sessions, id)
-		}
-	}
+	s.ensureLimiter().reset(ip)
+	oldToken := ""
 	if old, err := r.Cookie(sessionCookie); err == nil {
-		delete(s.sessions, old.Value)
+		oldToken = old.Value
 	}
-	s.sessions[token] = now.Add(sessionLifetime)
-	s.sessionMu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil, MaxAge: int(sessionLifetime.Seconds())})
+	token := s.ensureAuth().create(oldToken)
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   isHTTPS(r),
+		MaxAge:   int(sessionLifetime.Seconds()),
+	})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
-		s.sessionMu.Lock()
-		delete(s.sessions, cookie.Value)
-		s.sessionMu.Unlock()
+		s.ensureAuth().revoke(cookie.Value)
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   isHTTPS(r),
+		MaxAge:   -1,
+	})
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
@@ -434,9 +426,15 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request) {
 			values = append(values, value)
 		}
 		var ipChanged bool
+		pptpPreferred := ""
+		if r.PostForm.Has("pptp_preferred_ip") {
+			pptpPreferred = r.PostForm.Get("pptp_preferred_ip")
+		} else if existing, getErr := s.Accounts.Store.Account(ctx, username); getErr == nil {
+			pptpPreferred = existing.PPTPPreferredIP
+		}
 		ipChanged, err = s.Accounts.SetConnectionSettings(ctx, username, store.Limits{
 			MaxSessions: values[0], UploadMbps: values[1], DownloadMbps: values[2],
-		}, r.PostForm.Get("preferred_ip"))
+		}, r.PostForm.Get("preferred_ip"), pptpPreferred)
 		if err == nil && ipChanged {
 			http.Redirect(w, r, "/settings", http.StatusSeeOther)
 			return

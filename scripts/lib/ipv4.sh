@@ -37,6 +37,21 @@ ipv4_pool_bounds() {
     echo "$first $last"
 }
 
+# Output inclusive usable host endpoints (excluding network/broadcast for CIDR < /31).
+ipv4_pool_usable_bounds() {
+    local pool="$1" bounds first last prefix
+    bounds="$(ipv4_pool_bounds "$pool")" || return 1
+    read -r first last <<< "$bounds"
+    if [[ "$pool" == */* ]]; then
+        prefix="${pool##*/}"
+        if (( prefix < 31 )); then
+            first=$((first + 1))
+            last=$((last - 1))
+        fi
+    fi
+    echo "$first $last"
+}
+
 # Cover a range with the fewest exact CIDRs, without matching adjacent LAN hosts.
 ipv4_pool_prefixes() {
     local bounds first last size prefix

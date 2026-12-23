@@ -17,7 +17,7 @@ import (
 	"ikev2/manager/internal/vpn"
 )
 
-func (s *Service) SetConnectionSettings(ctx context.Context, name string, limits store.Limits, address string) (bool, error) {
+func (s *Service) SetConnectionSettings(ctx context.Context, name string, limits store.Limits, address, pptpAddress string) (bool, error) {
 	if limits.MaxSessions < 0 || limits.MaxSessions > 65535 ||
 		limits.UploadMbps < 0 || limits.UploadMbps > 10000 ||
 		limits.DownloadMbps < 0 || limits.DownloadMbps > 10000 {
@@ -30,20 +30,27 @@ func (s *Service) SetConnectionSettings(ctx context.Context, name string, limits
 		return false, err
 	}
 	address = strings.TrimSpace(address)
+	pptpAddress = strings.TrimSpace(pptpAddress)
 	ipChanged := address != account.PreferredIP
+	pptpIPChanged := pptpAddress != account.PPTPPreferredIP
 	if ipChanged {
 		if err := s.validatePreferredIP(ctx, account.Name, address); err != nil {
 			return false, err
 		}
 	}
-	limitsChanged := limits != account.Limits
-	account.Limits, account.PreferredIP = limits, address
-	if limitsChanged || ipChanged {
-		if err := s.Store.SaveConnectionSettings(ctx, account, limitsChanged, ipChanged); err != nil {
+	if pptpIPChanged {
+		if err := s.validatePPTPPreferredIP(ctx, account.Name, pptpAddress); err != nil {
 			return false, err
 		}
 	}
-	if limitsChanged || account.Pending {
+	limitsChanged := limits != account.Limits
+	account.Limits, account.PreferredIP, account.PPTPPreferredIP = limits, address, pptpAddress
+	if limitsChanged || ipChanged || pptpIPChanged {
+		if err := s.Store.SaveConnectionSettings(ctx, account, limitsChanged, ipChanged, pptpIPChanged); err != nil {
+			return false, err
+		}
+	}
+	if limitsChanged || pptpIPChanged || account.Pending {
 		if err := s.apply(ctx, account); err != nil {
 			return ipChanged, err
 		}
@@ -69,6 +76,23 @@ func (s *Service) validatePreferredIP(ctx context.Context, name, address string)
 	return err
 }
 
+func (s *Service) validatePPTPPreferredIP(ctx context.Context, name, address string) error {
+	values, err := s.Store.VPNSettings(ctx)
+	if err != nil {
+		return err
+	}
+	preferred, err := s.Store.PPTPPreferredIPs(ctx)
+	if err != nil {
+		return err
+	}
+	if address == "" {
+		delete(preferred, name)
+	} else {
+		preferred[name] = address
+	}
+	return settings.ValidatePPTPPreferredIPs(settings.PPTPPool(values), values["VPN_MODE"], preferred)
+}
+
 func (s *Service) SaveVPNSettings(ctx context.Context, values store.VPNSettings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -78,6 +102,15 @@ func (s *Service) SaveVPNSettings(ctx context.Context, values store.VPNSettings)
 	}
 	if _, _, err := settings.PoolConfig(settings.Pool(values), "", preferred); err != nil {
 		return err
+	}
+	if settings.PPTPEnabled(values) {
+		pptpPreferred, err := s.Store.PPTPPreferredIPs(ctx)
+		if err != nil {
+			return err
+		}
+		if err := settings.ValidatePPTPPreferredIPs(settings.PPTPPool(values), values["VPN_MODE"], pptpPreferred); err != nil {
+			return err
+		}
 	}
 	return s.Store.SaveVPNSettings(ctx, values)
 }

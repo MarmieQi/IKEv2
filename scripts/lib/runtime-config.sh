@@ -3,7 +3,8 @@
 runtime_config_key_known() {
     case "$1" in
         VPN_MODE|VPN_DOMAIN|VPN_CERT_FILE|VPN_KEY_FILE|VPN_DNS|VPN_ROUTES|\
-        NAT_POOL|PROXYARP_POOL|PROXYARP_LAN|PROXYARP_GATEWAY) return 0 ;;
+        NAT_POOL|PROXYARP_POOL|PROXYARP_LAN|PROXYARP_GATEWAY|\
+        PPTP_ENABLED|PPTP_NAT_POOL|PPTP_PROXYARP_POOL) return 0 ;;
     esac
     return 1
 }
@@ -62,7 +63,7 @@ runtime_config_load() {
         value="${BASH_REMATCH[2]}"
         if ! runtime_config_key_known "$key"; then
             case "$key" in
-                VPN_*|NAT_*|PROXYARP_*|USER_*|LAN_SUBNET)
+                VPN_*|NAT_*|PROXYARP_*|PPTP_*|USER_*|LAN_SUBNET)
                     echo "错误: $file 第 $number 行配置项不认识: $key" >&2
                     return 1 ;;
                 *) continue ;;

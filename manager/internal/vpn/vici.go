@@ -13,11 +13,12 @@ import (
 )
 
 type Session struct {
-	ID      string             `json:"id"`
-	Account string             `json:"account"`
-	Address string             `json:"address"`
-	Peer    string             `json:"peer"`
-	Traffic map[string]Traffic `json:"traffic"`
+	ID       string             `json:"id"`
+	Protocol string             `json:"protocol,omitempty"`
+	Account  string             `json:"account"`
+	Address  string             `json:"address"`
+	Peer     string             `json:"peer"`
+	Traffic  map[string]Traffic `json:"traffic"`
 }
 
 type Traffic struct {
@@ -113,7 +114,7 @@ func list(ctx context.Context, session *vici.Session, includeTraffic bool) ([]Se
 		if id == "" || account == "" {
 			return nil, errors.New("VPN 会话缺少标识或 EAP 账号")
 		}
-		item := Session{ID: id, Account: account, Address: strings.Join(addresses, ", "), Peer: peer}
+		item := Session{ID: id, Protocol: "ikev2", Account: account, Address: strings.Join(addresses, ", "), Peer: peer}
 		if includeTraffic {
 			item.Traffic = childTraffic(sa)
 		}

@@ -10,8 +10,9 @@ for (const button of document.querySelectorAll('[data-open]')) {
     for (const [field, key] of Object.entries({
       max_sessions: 'maxSessions', upload_mbps: 'uploadMbps',
       download_mbps: 'downloadMbps', preferred_ip: 'preferredIp',
+      pptp_preferred_ip: 'pptpPreferredIp',
     })) {
-      if (button.dataset[key] !== undefined) form.elements[field].value = button.dataset[key];
+      if (button.dataset[key] !== undefined && form.elements[field]) form.elements[field].value = button.dataset[key];
     }
     dialog.showModal();
   });
@@ -51,8 +52,8 @@ if (restartButton) {
       await new Promise(resolve => setTimeout(resolve, 1500));
       try {
         const response = await fetch('/login', { redirect: 'manual', signal: AbortSignal.timeout(2000) });
-        if (response.ok) {
-          window.location.assign('/login');
+        if (response.ok || response.type === 'opaqueredirect') {
+          window.location.assign(response.type === 'opaqueredirect' ? '/settings' : '/login');
           return;
         }
       } catch {
@@ -128,18 +129,22 @@ if (sessionList) {
       const now = performance.now();
       const current = new Map();
       for (const session of sessions) {
-        let row = rows.get(session.id);
+        const proto = session.protocol || 'ikev2';
+        const sessionKey = proto + ':' + session.id;
+        let row = rows.get(sessionKey);
         if (!row) {
           row = rowTemplate.content.firstElementChild.cloneNode(true);
-          row.dataset.trafficSession = session.id;
+          row.dataset.trafficSession = sessionKey;
           sessionList.insertBefore(row, empty);
-          rows.set(session.id, row);
+          rows.set(sessionKey, row);
         }
         row.querySelector('[data-session-account]').textContent = session.account;
+        const protoCell = row.querySelector('[data-session-protocol]');
+        if (protoCell) protoCell.textContent = proto === 'pptp' ? 'PPTP' : 'IKEv2';
         row.querySelector('[data-session-address]').textContent = session.address;
         row.querySelector('[data-session-peer]').textContent = session.peer;
-        showSpeeds(row, session.traffic, previous.get(session.id), (now - sampledAt) / 1000);
-        current.set(session.id, session.traffic);
+        showSpeeds(row, session.traffic, previous.get(sessionKey), (now - sampledAt) / 1000);
+        current.set(sessionKey, session.traffic);
       }
       for (const [id, row] of rows) {
         if (current.has(id)) continue;

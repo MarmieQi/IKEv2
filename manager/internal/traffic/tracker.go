@@ -149,7 +149,7 @@ func (t *Tracker) Sample(ctx context.Context) error {
 			t.names[lower] = session.Account
 		}
 		for childID, counter := range session.Traffic {
-			key := session.ID + ":" + childID
+			key := session.Protocol + ":" + session.ID + ":" + childID
 			seen[key] = struct{}{}
 			prev, ok := t.last[key]
 			var dUp, dDown uint64
