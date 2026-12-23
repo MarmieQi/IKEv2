@@ -74,7 +74,6 @@ EOF
     cat > "$PPTP_CONF_FILE" <<EOF
 option $PPTP_OPTIONS_FILE
 delegate
-localip ${config[pptp_local_ip]}
 EOF
     chmod 600 "$PPTP_CONF_FILE"
 

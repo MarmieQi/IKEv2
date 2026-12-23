@@ -54,7 +54,6 @@ PPTP_IP_DOWN_HOOK="$tmp/ip-down"
 cfg[pptp_local_ip]=192.168.0.10
 pptp_prepare_config cfg managed
 grep -q '^delegate$' "$PPTP_CONF_FILE"
-grep -q '^localip 192.168.0.10$' "$PPTP_CONF_FILE"
 grep -q '^192.168.0.10:$' "$PPTP_OPTIONS_FILE"
 grep -q '^require-mschap-v2$' "$PPTP_OPTIONS_FILE"
 grep -q '^require-mppe-128$' "$PPTP_OPTIONS_FILE"

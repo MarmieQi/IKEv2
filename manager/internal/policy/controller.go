@@ -125,12 +125,6 @@ func (p *Controller) Admit(name, protocol, sessionID string) error {
 	})
 }
 
-func (p *Controller) ReleasePending(protocol, sessionID string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	delete(p.pending, sessionKey(protocol, sessionID))
-}
-
 func sessionKey(protocol, id string) string {
 	if protocol == "" {
 		protocol = "ikev2"

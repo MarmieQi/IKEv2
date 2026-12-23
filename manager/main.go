@@ -128,14 +128,13 @@ func run(args []string) error {
 			return fmt.Errorf("读取 PPTP RADIUS 密钥: %w", err)
 		}
 		pptpGW, err := pptp.Start(pptp.Options{
-			ListenAddr:     "127.0.0.1:1812",
-			Secret:         strings.TrimSpace(string(secretBytes)),
-			Pool:           settings.PPTPPool(activeSettings),
-			Mode:           activeSettings["VPN_MODE"],
-			Accounts:       items,
-			Admit:          controller.Admit,
-			ReleasePending: controller.ReleasePending,
-			OnEvent:        monitor.RecordEvent,
+			ListenAddr: "127.0.0.1:1812",
+			Secret:     strings.TrimSpace(string(secretBytes)),
+			Pool:       settings.PPTPPool(activeSettings),
+			Mode:       activeSettings["VPN_MODE"],
+			Accounts:   items,
+			Admit:      controller.Admit,
+			OnEvent:    monitor.RecordEvent,
 		})
 		if err != nil {
 			return fmt.Errorf("启动 PPTP 认证服务: %w", err)

@@ -22,29 +22,27 @@ type activeSession struct {
 }
 
 type Options struct {
-	ListenAddr     string
-	Secret         string
-	Pool           string
-	Mode           string
-	Accounts       []store.Account
-	Admit          func(name, protocol, sessionID string) error
-	ReleasePending func(protocol, sessionID string)
-	OnEvent        func(label, id string)
+	ListenAddr string
+	Secret     string
+	Pool       string
+	Mode       string
+	Accounts   []store.Account
+	Admit      func(name, protocol, sessionID string) error
+	OnEvent    func(label, id string)
 }
 
 // Gateway implements vpn.Gateway for PPTP (pptpd + pppd via loopback RADIUS).
 type Gateway struct {
-	mu             sync.Mutex
-	accounts       map[string]store.Account
-	sessions       map[string]*activeSession // keyed by IPv4 address
-	ipam           *IPAM
-	admit          func(name, protocol, sessionID string) error
-	releasePending func(protocol, sessionID string)
-	onEvent        func(label, id string)
-	radius         *RadiusServer
-	killPID        func(int) error
-	readTraffic    func(string) (uint64, uint64, bool)
-	checkIface     func(string) bool
+	mu          sync.Mutex
+	accounts    map[string]store.Account
+	sessions    map[string]*activeSession // keyed by IPv4 address
+	ipam        *IPAM
+	admit       func(name, protocol, sessionID string) error
+	onEvent     func(label, id string)
+	radius      *RadiusServer
+	killPID     func(int) error
+	readTraffic func(string) (uint64, uint64, bool)
+	checkIface  func(string) bool
 }
 
 func Start(opts Options) (*Gateway, error) {
@@ -61,15 +59,14 @@ func Start(opts Options) (*Gateway, error) {
 		return nil, err
 	}
 	g := &Gateway{
-		accounts:       accMap,
-		sessions:       make(map[string]*activeSession),
-		ipam:           ipam,
-		admit:          opts.Admit,
-		releasePending: opts.ReleasePending,
-		onEvent:        opts.OnEvent,
-		killPID:        terminatePID,
-		readTraffic:    readInterfaceTraffic,
-		checkIface:     interfaceExists,
+		accounts:    accMap,
+		sessions:    make(map[string]*activeSession),
+		ipam:        ipam,
+		admit:       opts.Admit,
+		onEvent:     opts.OnEvent,
+		killPID:     terminatePID,
+		readTraffic: readInterfaceTraffic,
+		checkIface:  interfaceExists,
 	}
 	radius, err := StartRadius(opts.ListenAddr, opts.Secret, g.authenticate)
 	if err != nil {
