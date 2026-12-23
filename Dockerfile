@@ -50,6 +50,7 @@ RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.s
 FROM runtime
 
 COPY config/strongswan.conf /etc/strongswan.conf
+COPY config/pptp-radius.dictionary /etc/ppp/radius/dictionary
 COPY --from=manager-build /ikev2-manager /usr/local/bin/ikev2-manager
 COPY --from=strongswan-build /libstrongswan-ext-auth.so /libstrongswan-vici.so /usr/lib/ipsec/plugins/
 COPY scripts/start.sh /start.sh
@@ -67,6 +68,7 @@ RUN chmod +x /start.sh \
     && test -f /usr/lib/ipsec/plugins/libstrongswan-gcm.so \
     && command -v pptpd >/dev/null \
     && command -v pppd >/dev/null \
+    && test -f /etc/ppp/radius/dictionary \
     && test -n "$(find /usr/lib/pppd -name radius.so 2>/dev/null)" \
     && bash /tmp/ikev2-test-strongswan-config.sh \
     && rm /tmp/ikev2-test-strongswan-config.sh /etc/swanctl/swanctl.conf

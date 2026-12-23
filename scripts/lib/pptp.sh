@@ -59,6 +59,7 @@ login_tries 4
 login_timeout 60
 nologin /etc/nologin
 authserver 127.0.0.1:1812
+acctserver 127.0.0.1:1812
 servers $PPTP_RADIUS_SERVERS_FILE
 dictionary $dictionary
 seqfile /run/pptp-radius.seq

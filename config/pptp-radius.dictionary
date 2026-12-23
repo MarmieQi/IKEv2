@@ -1,0 +1,65 @@
+# Minimal RFC 2865 / RFC 2866 / RFC 2548 dictionary for pppd radius.so
+ATTRIBUTE	User-Name		1	string
+ATTRIBUTE	User-Password		2	string
+ATTRIBUTE	CHAP-Password		3	string
+ATTRIBUTE	NAS-IP-Address		4	ipaddr
+ATTRIBUTE	NAS-Port		5	integer
+ATTRIBUTE	Service-Type		6	integer
+ATTRIBUTE	Framed-Protocol		7	integer
+ATTRIBUTE	Framed-IP-Address	8	ipaddr
+ATTRIBUTE	Framed-IP-Netmask	9	ipaddr
+ATTRIBUTE	Framed-Routing		10	integer
+ATTRIBUTE	Filter-Id		11	string
+ATTRIBUTE	Framed-MTU		12	integer
+ATTRIBUTE	Framed-Compression	13	integer
+ATTRIBUTE	Reply-Message		18	string
+ATTRIBUTE	State			24	string
+ATTRIBUTE	Class			25	string
+ATTRIBUTE	Vendor-Specific		26	string
+ATTRIBUTE	Session-Timeout		27	integer
+ATTRIBUTE	Idle-Timeout		28	integer
+ATTRIBUTE	Called-Station-Id	30	string
+ATTRIBUTE	Calling-Station-Id	31	string
+ATTRIBUTE	NAS-Identifier		32	string
+ATTRIBUTE	Acct-Status-Type	40	integer
+ATTRIBUTE	Acct-Delay-Time		41	integer
+ATTRIBUTE	Acct-Input-Octets	42	integer
+ATTRIBUTE	Acct-Output-Octets	43	integer
+ATTRIBUTE	Acct-Session-Id		44	string
+ATTRIBUTE	Acct-Authentic		45	integer
+ATTRIBUTE	Acct-Session-Time	46	integer
+ATTRIBUTE	Acct-Input-Packets	47	integer
+ATTRIBUTE	Acct-Output-Packets	48	integer
+ATTRIBUTE	Acct-Terminate-Cause	49	integer
+ATTRIBUTE	Acct-Input-Gigawords	52	integer
+ATTRIBUTE	Acct-Output-Gigawords	53	integer
+ATTRIBUTE	CHAP-Challenge		60	string
+ATTRIBUTE	NAS-Port-Type		61	integer
+ATTRIBUTE	Port-Limit		62	integer
+ATTRIBUTE	Connect-Info		77	string
+ATTRIBUTE	Message-Authenticator	80	string
+
+VALUE	Service-Type		Framed-User		2
+VALUE	Framed-Protocol		PPP			1
+VALUE	Acct-Status-Type	Start			1
+VALUE	Acct-Status-Type	Stop			2
+VALUE	Acct-Status-Type	Interim-Update		3
+VALUE	Acct-Authentic		RADIUS			1
+VALUE	Acct-Authentic		Local			2
+VALUE	NAS-Port-Type		Async			0
+VALUE	NAS-Port-Type		Virtual			5
+
+VENDOR	Microsoft		311
+
+ATTRIBUTE	MS-CHAP-Response		1	string	Microsoft
+ATTRIBUTE	MS-CHAP-Error			2	string	Microsoft
+ATTRIBUTE	MS-MPPE-Encryption-Policy	7	integer	Microsoft
+ATTRIBUTE	MS-MPPE-Encryption-Types	8	integer	Microsoft
+ATTRIBUTE	MS-CHAP-Domain			10	string	Microsoft
+ATTRIBUTE	MS-CHAP-Challenge		11	string	Microsoft
+ATTRIBUTE	MS-MPPE-Send-Key		16	string	Microsoft
+ATTRIBUTE	MS-MPPE-Recv-Key		17	string	Microsoft
+ATTRIBUTE	MS-CHAP2-Response		25	string	Microsoft
+ATTRIBUTE	MS-CHAP2-Success		26	string	Microsoft
+ATTRIBUTE	MS-Primary-DNS-Server		28	ipaddr	Microsoft
+ATTRIBUTE	MS-Secondary-DNS-Server		29	ipaddr	Microsoft

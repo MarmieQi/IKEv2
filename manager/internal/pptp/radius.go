@@ -11,9 +11,11 @@ import (
 )
 
 const (
-	radiusAccessRequest = 1
-	radiusAccessAccept  = 2
-	radiusAccessReject  = 3
+	radiusAccessRequest     = 1
+	radiusAccessAccept      = 2
+	radiusAccessReject      = 3
+	radiusAccountingRequest = 4
+	radiusAccountingResp    = 5
 
 	attrUserName        = 1
 	attrServiceType     = 6
@@ -119,10 +121,18 @@ func (s *RadiusServer) handlePacket(packet []byte, remote *net.UDPAddr) {
 	code := packet[0]
 	ident := packet[1]
 	length := int(binary.BigEndian.Uint16(packet[2:4]))
-	if code != radiusAccessRequest || length < 20 || length > len(packet) {
+	if length < 20 || length > len(packet) {
 		return
 	}
 	reqAuth := packet[4:20]
+	if code == radiusAccountingRequest {
+		reply := finalizePacket(radiusAccountingResp, ident, reqAuth, s.secret, nil)
+		_, _ = s.conn.WriteToUDP(reply, remote)
+		return
+	}
+	if code != radiusAccessRequest {
+		return
+	}
 	req, err := parseAttributes(packet[20:length])
 	if err != nil {
 		reply := buildReject(ident, reqAuth, s.secret, "E=691 R=0")
