@@ -200,6 +200,14 @@ func formatRemaining(d time.Duration) string {
 		return fmt.Sprintf("%d 秒", secs)
 	}
 	mins := secs / 60
+	if mins >= 60 {
+		hours := mins / 60
+		remMins := mins % 60
+		if remMins == 0 {
+			return fmt.Sprintf("%d 小时", hours)
+		}
+		return fmt.Sprintf("%d 小时 %d 分", hours, remMins)
+	}
 	rem := secs % 60
 	if rem == 0 {
 		return fmt.Sprintf("%d 分", mins)

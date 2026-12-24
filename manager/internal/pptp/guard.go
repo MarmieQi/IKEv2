@@ -14,29 +14,36 @@ import (
 const (
 	guardTable       = "ikev2_pptp_guard"
 	guardMaxFailures = 5
-	guardFailWindow  = 5 * time.Minute
+	guardFailWindow  = 30 * time.Minute
 	guardBanDuration = 15 * time.Minute
 	guardMaxTracked  = 1024
 )
 
+var guardBanTiers = [...]time.Duration{
+	15 * time.Minute,
+	1 * time.Hour,
+	24 * time.Hour,
+}
+
 // AuthGuard tracks per-IP PPTP authentication failures in a sliding window and
-// enforces temporary kernel-level bans via a dedicated nftables timeout set.
+// enforces escalating temporary kernel-level bans via a dedicated nftables set.
 type AuthGuard struct {
 	mu       sync.Mutex
 	failures map[netip.Addr][]time.Time
 	banned   map[netip.Addr]time.Time
+	strikes  map[netip.Addr]int // repeat-offender tier count; cleared on success or manual unban
 	now      func() time.Time
 	program  func(ctx context.Context, rules string) error
 }
 
 func NewAuthGuard() *AuthGuard {
-	g := &AuthGuard{
+	return &AuthGuard{
 		failures: make(map[netip.Addr][]time.Time),
 		banned:   make(map[netip.Addr]time.Time),
+		strikes:  make(map[netip.Addr]int),
 		now:      time.Now,
 		program:  programNFT,
 	}
-	return g
 }
 
 func (g *AuthGuard) InitKernel(ctx context.Context) error {
@@ -64,9 +71,9 @@ table ip %s {
 `, guardTable, guardTable, guardTable, int(guardBanDuration.Seconds()))
 }
 
-func guardBanRule(ip netip.Addr) string {
+func guardBanRule(ip netip.Addr, duration time.Duration) string {
 	return fmt.Sprintf("add element ip %s banned { %s timeout %ds }\n",
-		guardTable, ip.String(), int(guardBanDuration.Seconds()))
+		guardTable, ip.String(), int(duration.Seconds()))
 }
 
 func guardUnbanRule(ip netip.Addr) string {
@@ -123,6 +130,7 @@ func (g *AuthGuard) RecordSuccess(peer string) {
 	g.mu.Lock()
 	delete(g.failures, ip)
 	delete(g.banned, ip)
+	delete(g.strikes, ip)
 	g.mu.Unlock()
 }
 
@@ -137,6 +145,7 @@ func (g *AuthGuard) Unban(peer string) error {
 	g.mu.Lock()
 	delete(g.failures, ip)
 	delete(g.banned, ip)
+	delete(g.strikes, ip)
 	programFn := g.program
 	g.mu.Unlock()
 	if programFn != nil {
@@ -147,13 +156,15 @@ func (g *AuthGuard) Unban(peer string) error {
 	return nil
 }
 
-func (g *AuthGuard) RecordFailure(peer string) bool {
+// RecordFailure records an authentication failure for peer and returns the ban
+// duration (> 0) if this failure triggered an escalating ban.
+func (g *AuthGuard) RecordFailure(peer string) time.Duration {
 	if g == nil {
-		return false
+		return 0
 	}
 	ip, ok := parsePeerIP(peer)
 	if !ok {
-		return false
+		return 0
 	}
 	now := g.now()
 	cutoff := now.Add(-guardFailWindow)
@@ -176,25 +187,40 @@ func (g *AuthGuard) RecordFailure(peer string) bool {
 			}
 		}
 	}
+	if len(g.strikes) > guardMaxTracked {
+		for k := range g.strikes {
+			if _, active := g.banned[k]; !active {
+				if _, recent := g.failures[k]; !recent {
+					delete(g.strikes, k)
+				}
+			}
+		}
+	}
 	recent := append(pruneGuardTimes(g.failures[ip], cutoff), now)
 	if len(recent) < guardMaxFailures {
 		g.failures[ip] = recent
 		g.mu.Unlock()
-		return false
+		return 0
 	}
 	delete(g.failures, ip)
-	g.banned[ip] = now.Add(guardBanDuration)
+	tier := g.strikes[ip]
+	if tier >= len(guardBanTiers) {
+		tier = len(guardBanTiers) - 1
+	}
+	duration := guardBanTiers[tier]
+	g.strikes[ip] = tier + 1
+	g.banned[ip] = now.Add(duration)
 	programFn := g.program
 	g.mu.Unlock()
 
 	if programFn != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		if err := programFn(ctx, guardBanRule(ip)); err != nil {
+		if err := programFn(ctx, guardBanRule(ip, duration)); err != nil {
 			log.Printf("PPTP 防爆破内核封禁失败: %v", err)
 		}
 	}
-	return true
+	return duration
 }
 
 func pruneGuardTimes(times []time.Time, cutoff time.Time) []time.Time {

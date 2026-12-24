@@ -28,37 +28,47 @@ func TestAuthGuardWindowBanAndExpiry(t *testing.T) {
 
 	// Legitimate user fails twice then succeeds -> counter resets.
 	for i := 0; i < 2; i++ {
-		if g.RecordFailure("198.51.100.10") {
+		if g.RecordFailure("198.51.100.10") > 0 {
 			t.Fatal("should not ban after 2 failures")
 		}
 	}
 	g.RecordSuccess("198.51.100.10")
 	for i := 0; i < 4; i++ {
-		if g.RecordFailure("198.51.100.10") {
+		if g.RecordFailure("198.51.100.10") > 0 {
 			t.Fatalf("should not ban on failure %d after reset", i+1)
 		}
 	}
 
-	// Attacker fails 5 times -> banned on 5th failure and kernel rule emitted.
-	applied = nil
-	for i := 0; i < guardMaxFailures-1; i++ {
-		if g.RecordFailure("203.0.113.77") {
-			t.Fatalf("banned too early on attempt %d", i+1)
+	// Attacker fails 5 times -> tier 1 ban (15m), then tier 2 (1h), then tier 3 (24h).
+	for tier, want := range guardBanTiers {
+		applied = nil
+		for i := 0; i < guardMaxFailures-1; i++ {
+			if d := g.RecordFailure("203.0.113.77"); d > 0 {
+				t.Fatalf("tier %d banned too early on attempt %d: %v", tier, i+1, d)
+			}
+		}
+		if got := g.RecordFailure("203.0.113.77"); got != want {
+			t.Fatalf("tier %d ban = %v, want %v", tier, got, want)
+		}
+		if !g.IsBanned("203.0.113.77") {
+			t.Fatalf("tier %d attacker should be banned", tier)
+		}
+		if len(applied) != 1 || !strings.Contains(applied[0], "add element ip ikev2_pptp_guard banned { 203.0.113.77 timeout ") {
+			t.Fatalf("tier %d unexpected ban rule: %v", tier, applied)
+		}
+		now = now.Add(want + time.Second)
+		if g.IsBanned("203.0.113.77") {
+			t.Fatalf("tier %d ban should expire after %v", tier, want)
 		}
 	}
-	if !g.RecordFailure("203.0.113.77") {
-		t.Fatal("expected ban on 5th failure")
+	// Manual unban resets strikes back to tier 1.
+	if err := g.Unban("203.0.113.77"); err != nil {
+		t.Fatal(err)
 	}
-	if !g.IsBanned("203.0.113.77") {
-		t.Fatal("attacker should be banned")
+	for i := 0; i < guardMaxFailures-1; i++ {
+		g.RecordFailure("203.0.113.77")
 	}
-	if len(applied) != 1 || !strings.Contains(applied[0], "add element ip ikev2_pptp_guard banned { 203.0.113.77 timeout 900s }") {
-		t.Fatalf("unexpected ban rule: %v", applied)
-	}
-
-	// Ban expires automatically after 15 minutes.
-	now = now.Add(guardBanDuration + time.Second)
-	if g.IsBanned("203.0.113.77") {
-		t.Fatal("ban should expire after guardBanDuration")
+	if got := g.RecordFailure("203.0.113.77"); got != 15*time.Minute {
+		t.Fatalf("after Unban, expected reset to 15m tier, got %v", got)
 	}
 }

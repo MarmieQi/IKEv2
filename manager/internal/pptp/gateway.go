@@ -163,13 +163,15 @@ func (g *Gateway) Unban(ip string) error {
 }
 
 func (g *Gateway) recordAuthFailure(peer string) {
-	if g.guard != nil && g.guard.RecordFailure(peer) {
-		log.Printf("PPTP 防爆破: 已临时拦截高频失败来源 %s (%v)", peer, guardBanDuration)
-		g.emit("PPTP 防爆破拦截", "")
-		if g.onSecurity != nil {
-			g.onSecurity(peer, "pptp", "PPTP 防爆破封禁", time.Now().Add(guardBanDuration))
+	if g.guard != nil {
+		if duration := g.guard.RecordFailure(peer); duration > 0 {
+			log.Printf("PPTP 防爆破: 已临时拦截高频失败来源 %s (%v)", peer, duration)
+			g.emit("PPTP 防爆破拦截", "")
+			if g.onSecurity != nil {
+				g.onSecurity(peer, "pptp", "PPTP 防爆破封禁", time.Now().Add(duration))
+			}
+			return
 		}
-		return
 	}
 	g.emit("PPTP 认证失败", "")
 	if g.onSecurity != nil {
