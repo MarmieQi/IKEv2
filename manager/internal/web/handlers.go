@@ -52,6 +52,14 @@ type row struct {
 	PreferredIPPending bool
 }
 
+type logRow struct {
+	Level   string
+	Module  string
+	Time    string
+	Actor   string
+	Message string
+}
+
 type page struct {
 	Diagnostics     diagnostics.Snapshot
 	Admin           string
@@ -67,6 +75,14 @@ type page struct {
 	SettingsPending bool
 	CanRestart      bool
 	DNSRows         []string
+	Logs            []logRow
+	LogLevel        string
+	LogModule       string
+	LogPage         int
+	LogTotalPages   int
+	LogTotal        int
+	LogPrevPage     int
+	LogNextPage     int
 }
 
 func (s *Server) Handler() http.Handler {
@@ -95,6 +111,7 @@ func (s *Server) Handler() http.Handler {
 	if s.UnbanPPTP != nil {
 		admin.HandleFunc("POST /diagnostics/unban", s.unbanPPTP)
 	}
+	admin.HandleFunc("GET /logs", s.logsPage)
 	admin.HandleFunc("GET /traffic", s.trafficPage)
 	admin.HandleFunc("GET /traffic/data", s.trafficData)
 	admin.HandleFunc("GET /accounts/connections", s.connections)
@@ -116,6 +133,63 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
+func (s *Server) logAudit(level, module, actor, message string) {
+	if s.Accounts == nil || s.Accounts.Store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = s.Accounts.Store.AddAuditLog(ctx, store.AuditEntry{
+		Level: level, Module: module, Actor: actor, Message: message,
+	})
+}
+
+func (s *Server) logsPage(w http.ResponseWriter, r *http.Request) {
+	const pageSize = 30
+	level := strings.TrimSpace(r.URL.Query().Get("level"))
+	module := strings.TrimSpace(r.URL.Query().Get("module"))
+	pageNum, err := strconv.Atoi(r.URL.Query().Get("page"))
+	if err != nil || pageNum < 1 {
+		pageNum = 1
+	}
+	data := page{
+		Admin: s.Admin, Preview: s.Preview, Tab: "logs",
+		LogLevel: level, LogModule: module, LogPage: pageNum,
+	}
+	if s.Accounts != nil && s.Accounts.Store != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+		defer cancel()
+		items, total, listErr := s.Accounts.Store.ListAuditLogs(ctx, level, module, pageSize, (pageNum-1)*pageSize)
+		if listErr != nil {
+			log.Printf("list audit logs: %v", listErr)
+			data.Error = "读取日志失败。"
+		} else {
+			totalPages := (total + pageSize - 1) / pageSize
+			if totalPages < 1 {
+				totalPages = 1
+			}
+			data.LogTotal = total
+			data.LogTotalPages = totalPages
+			if pageNum > 1 {
+				data.LogPrevPage = pageNum - 1
+			}
+			if pageNum < totalPages {
+				data.LogNextPage = pageNum + 1
+			}
+			for _, item := range items {
+				data.Logs = append(data.Logs, logRow{
+					Level:   item.Level,
+					Module:  item.Module,
+					Time:    item.CreatedAt.Local().Format("2006-01-02 15:04:05"),
+					Actor:   item.Actor,
+					Message: item.Message,
+				})
+			}
+		}
+	}
+	render(w, "dashboard.html", data)
+}
+
 func (s *Server) unbanPPTP(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "读取表单失败", http.StatusBadRequest)
@@ -129,6 +203,7 @@ func (s *Server) unbanPPTP(w http.ResponseWriter, r *http.Request) {
 	if s.Diagnostics != nil {
 		s.Diagnostics.ClearBan(ip)
 	}
+	s.logAudit("普通", "PPTP", s.Admin, "手动解封 IP:"+ip)
 	http.Redirect(w, r, "/diagnostics", http.StatusSeeOther)
 }
 
@@ -175,6 +250,7 @@ func (s *Server) restart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+	s.logAudit("普通", "管理后台", s.Admin, "请求重启并应用 VPN 设置")
 	s.RequestRestart()
 }
 
@@ -222,6 +298,7 @@ func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	s.logAudit("普通", "管理后台", s.Admin, "保存 VPN 设置")
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }
 
@@ -323,7 +400,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := clientIP(r)
+	attemptedUser := strings.TrimSpace(r.PostForm.Get("username"))
 	if !s.ensureLimiter().allow(ip, time.Now()) {
+		s.logAudit("拦截", "管理后台", attemptedUser, "管理员登录触发限流 IP:"+ip)
 		w.Header().Set("Retry-After", "60")
 		w.WriteHeader(http.StatusTooManyRequests)
 		render(w, "login.html", page{Preview: s.Preview, Error: "登录尝试过于频繁，请稍后再试。"})
@@ -331,12 +410,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	hash, err := accounts.PasswordHash(r.PostForm.Get("password"))
 	valid := err == nil && subtle.ConstantTimeCompare(s.PasswordHash, hash) == 1
-	if !valid || r.PostForm.Get("username") != s.Admin {
+	if !valid || attemptedUser != s.Admin {
+		s.logAudit("警告", "管理后台", attemptedUser, "管理员登录失败 IP:"+ip)
 		w.WriteHeader(http.StatusUnauthorized)
 		render(w, "login.html", page{Preview: s.Preview, Error: "用户名或密码错误。"})
 		return
 	}
 	s.ensureLimiter().reset(ip)
+	s.logAudit("普通", "管理后台", s.Admin, "管理员登录成功 IP:"+ip)
 	oldToken := ""
 	if old, err := r.Cookie(sessionCookie); err == nil {
 		oldToken = old.Value
@@ -358,6 +439,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(sessionCookie); err == nil {
 		s.ensureAuth().revoke(cookie.Value)
 	}
+	s.logAudit("普通", "管理后台", s.Admin, "管理员退出登录 IP:"+clientIP(r))
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    "",
@@ -457,7 +539,8 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request) {
 			MaxSessions: values[0], UploadMbps: values[1], DownloadMbps: values[2],
 		}, r.PostForm.Get("preferred_ip"), pptpPreferred)
 		if err == nil && ipChanged {
-			http.Redirect(w, r, "/settings", http.StatusSeeOther)
+			s.logAudit("普通", "管理后台", s.Admin, "保存 VPN 设置")
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 			return
 		}
 	} else {
@@ -468,7 +551,8 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if action == "delete" && activeReservation {
-		http.Redirect(w, r, "/settings", http.StatusSeeOther)
+		s.logAudit("普通", "管理后台", s.Admin, "保存 VPN 设置")
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/?updated=1", http.StatusSeeOther)

@@ -1,0 +1,52 @@
+{{define "logs-view"}}
+<header class="page-header">
+  <h1>日志中心</h1>
+  <a class="button" href="/logs{{if or .LogLevel .LogModule}}?level={{.LogLevel}}&module={{.LogModule}}{{end}}">刷新</a>
+</header>
+{{if .Error}}<div class="message error" role="alert">{{.Error}}</div>{{end}}
+<section class="panel" aria-labelledby="logs-title">
+  <header class="log-toolbar">
+    <h2 id="logs-title" class="sr-only">审计日志</h2>
+    <form class="log-filters" method="get" action="/logs" data-auto-submit>
+      <label class="log-filter"><span>等级</span>
+        <select name="level">
+          <option value="" {{if eq .LogLevel ""}}selected{{end}}>全部</option>
+          <option value="普通" {{if eq .LogLevel "普通"}}selected{{end}}>普通</option>
+          <option value="警告" {{if eq .LogLevel "警告"}}selected{{end}}>警告</option>
+          <option value="拦截" {{if eq .LogLevel "拦截"}}selected{{end}}>拦截</option>
+        </select>
+      </label>
+      <label class="log-filter"><span>模块</span>
+        <select name="module">
+          <option value="" {{if eq .LogModule ""}}selected{{end}}>全部</option>
+          <option value="IKEv2" {{if eq .LogModule "IKEv2"}}selected{{end}}>IKEv2</option>
+          <option value="PPTP" {{if eq .LogModule "PPTP"}}selected{{end}}>PPTP</option>
+          <option value="管理后台" {{if eq .LogModule "管理后台"}}selected{{end}}>管理后台</option>
+        </select>
+      </label>
+      <span class="log-total">共 {{.LogTotal}} 条（保留最近 2000 条）</span>
+    </form>
+  </header>
+  <div class="table-scroll"><table class="log-table">
+    <thead><tr><th>等级</th><th>模块</th><th>时间</th><th>用户</th><th>事件</th></tr></thead>
+    <tbody>{{range .Logs}}
+    <tr>
+      <td data-label="等级">{{if eq .Level "拦截"}}<span class="pill danger"><i></i>{{.Level}}</span>{{else if eq .Level "警告"}}<span class="pill waiting"><i></i>{{.Level}}</span>{{else}}<span class="pill">{{.Level}}</span>{{end}}</td>
+      <td data-label="模块">{{.Module}}</td>
+      <td class="mono" data-label="时间">{{.Time}}</td>
+      <td data-label="用户">{{.Actor}}</td>
+      <td data-label="事件">{{.Message}}</td>
+    </tr>
+    {{else}}<tr><td colspan="5" class="empty">暂无符合条件的日志记录。</td></tr>{{end}}</tbody>
+  </table></div>
+  {{if gt .LogTotalPages 1}}
+  <footer class="log-pager">
+    <span>第 {{.LogPage}} / {{.LogTotalPages}} 页</span>
+    <div class="log-pager-actions">
+      {{if .LogPrevPage}}<a class="button" href="/logs?level={{.LogLevel}}&module={{.LogModule}}&page={{.LogPrevPage}}">上一页</a>{{end}}
+      {{if .LogNextPage}}<a class="button" href="/logs?level={{.LogLevel}}&module={{.LogModule}}&page={{.LogNextPage}}">下一页</a>{{end}}
+    </div>
+  </footer>
+  {{end}}
+</section>
+{{end}}

@@ -64,7 +64,15 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
     password_digest BLOB NOT NULL,
     expires_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);`
+CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at INTEGER NOT NULL,
+    level TEXT NOT NULL,
+    module TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    message TEXT NOT NULL
+);`
 
 const selectAccount = `SELECT accounts.name, nt_hash, enabled, pending, max_sessions, upload_mbps, download_mbps,
     COALESCE(preferred_ips.address, ''), COALESCE(pptp_preferred_ips.address, '')

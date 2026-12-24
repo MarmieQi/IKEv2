@@ -20,7 +20,7 @@ func TestDiagnosticsAccess(t *testing.T) {
 	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "暂无握手事件") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "封禁与异常 IP") {
 		t.Fatal(w.Body.String())
 	}
 }

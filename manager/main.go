@@ -122,21 +122,39 @@ func run(args []string) error {
 	monitor := diagnostics.Start(monitorCtx, gateway.Socket)
 	monitor.SetPPTPEnabled(pptpEnabled)
 
+	writeAudit := func(level, module, actor, message string) {
+		aCtx, aCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer aCancel()
+		_ = db.AddAuditLog(aCtx, store.AuditEntry{
+			Level: level, Module: module, Actor: actor, Message: message,
+		})
+	}
+	monitor.SetOnIKEFailure(func(ip, reason string) {
+		writeAudit("警告", "IKEv2", "system", reason+" IP:"+ip)
+	})
+	var pptpGW *pptp.Gateway
 	var unbanPPTP func(string) error
 	if pptpEnabled {
 		secretBytes, err := os.ReadFile("/run/pptp-radius.secret")
 		if err != nil {
 			return fmt.Errorf("读取 PPTP RADIUS 密钥: %w", err)
 		}
-		pptpGW, err := pptp.Start(pptp.Options{
-			ListenAddr:  "127.0.0.1:1812",
-			Secret:      strings.TrimSpace(string(secretBytes)),
-			Pool:        settings.PPTPPool(activeSettings),
-			Mode:        activeSettings["VPN_MODE"],
-			Accounts:    items,
-			Admit:       controller.Admit,
-			OnEvent:     monitor.RecordEvent,
-			OnSecurity:  monitor.RecordSecurity,
+		pptpGW, err = pptp.Start(pptp.Options{
+			ListenAddr: "127.0.0.1:1812",
+			Secret:     strings.TrimSpace(string(secretBytes)),
+			Pool:       settings.PPTPPool(activeSettings),
+			Mode:       activeSettings["VPN_MODE"],
+			Accounts:   items,
+			Admit:      controller.Admit,
+			OnEvent:    monitor.RecordEvent,
+			OnSecurity: func(ip, protocol, reason string, bannedUntil time.Time) {
+				monitor.RecordSecurity(ip, protocol, reason, bannedUntil)
+				level := "警告"
+				if !bannedUntil.IsZero() {
+					level = "拦截"
+				}
+				writeAudit(level, "PPTP", "system", reason+" IP:"+ip)
+			},
 			EnableGuard: true,
 		})
 		if err != nil {
@@ -144,9 +162,27 @@ func run(args []string) error {
 		}
 		defer pptpGW.Close()
 		unbanPPTP = pptpGW.Unban
-		controller.SetObserver(pptpGW.HandleSessionEvent)
 		controller.SetGateway(&vpn.MultiGateway{Backends: []vpn.Gateway{gateway, pptpGW}})
 	}
+	controller.SetObserver(func(ev policy.SessionEvent) {
+		if pptpGW != nil {
+			pptpGW.HandleSessionEvent(ev)
+		}
+		module := "IKEv2"
+		if ev.Protocol == "pptp" {
+			module = "PPTP"
+		}
+		peerInfo := ""
+		if ev.Peer != "" {
+			peerInfo = " IP:" + ev.Peer
+		}
+		switch ev.Action {
+		case "up":
+			writeAudit("普通", module, ev.Account, fmt.Sprintf("%s登录成功 VPN:%s%s", ev.Account, ev.Address, peerInfo))
+		case "down":
+			writeAudit("普通", module, ev.Account, fmt.Sprintf("%s已断开 VPN:%s%s", ev.Account, ev.Address, peerInfo))
+		}
+	})
 	service := &accounts.Service{Store: db, VPN: controller}
 	if err := service.LoadAtStartup(ctx, items); err != nil {
 		return err
@@ -419,6 +455,20 @@ func preview(ctx context.Context) error {
 	previewMonitor.RecordEvent("PPTP 防爆破拦截", "")
 	previewMonitor.RecordEvent("PPTP 认证通过", "10.67.0.10")
 	previewMonitor.RecordEvent("IKE 会话建立", "1")
+	demoLogs := []store.AuditEntry{
+		{CreatedAt: now.Add(-4 * time.Hour), Level: "普通", Module: "管理后台", Actor: "admin", Message: "管理员登录成功 IP:192.168.0.10"},
+		{CreatedAt: now.Add(-3*time.Hour - 20*time.Minute), Level: "普通", Module: "IKEv2", Actor: "home-admin", Message: "home-admin登录成功 VPN:192.168.0.201 IP:203.0.113.24"},
+		{CreatedAt: now.Add(-2*time.Hour - 50*time.Minute), Level: "警告", Module: "IKEv2", Actor: "system", Message: "IKE 协议/配置不匹配 IP:79.110.54.78"},
+		{CreatedAt: now.Add(-2*time.Hour - 10*time.Minute), Level: "普通", Module: "PPTP", Actor: "travel", Message: "travel登录成功 VPN:10.67.0.10 IP:198.51.100.42"},
+		{CreatedAt: now.Add(-1*time.Hour - 40*time.Minute), Level: "普通", Module: "IKEv2", Actor: "studio", Message: "studio已断开 VPN:192.168.0.202 IP:198.51.100.18"},
+		{CreatedAt: now.Add(-45 * time.Minute), Level: "警告", Module: "PPTP", Actor: "system", Message: "PPTP 认证失败 IP:203.0.113.77"},
+		{CreatedAt: now.Add(-30 * time.Minute), Level: "拦截", Module: "PPTP", Actor: "system", Message: "PPTP 防爆破封禁 IP:203.0.113.77"},
+		{CreatedAt: now.Add(-15 * time.Minute), Level: "普通", Module: "管理后台", Actor: "admin", Message: "保存 VPN 设置"},
+		{CreatedAt: now.Add(-2 * time.Minute), Level: "普通", Module: "IKEv2", Actor: "studio", Message: "studio登录成功 VPN:192.168.0.202 IP:198.51.100.18"},
+	}
+	for _, entry := range demoLogs {
+		_ = db.AddAuditLog(ctx, entry)
+	}
 	return serve(&web.Server{
 		Diagnostics:    previewMonitor,
 		Accounts:       &accounts.Service{Store: db, VPN: gateway},

@@ -20,6 +20,7 @@ type Monitor struct {
 	counts      map[string]uint64
 	ikePeers    map[string]string // ikesa-uniqueid -> peer IP
 	security    *SecurityTracker
+	onIKEFail   func(ip, reason string)
 }
 type Snapshot struct {
 	Online      bool
@@ -127,6 +128,12 @@ func (m *Monitor) SetPPTPEnabled(v bool) {
 	m.pptpEnabled = v
 }
 
+func (m *Monitor) SetOnIKEFailure(fn func(ip, reason string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onIKEFail = fn
+}
+
 // RecordEvent records a pre-sanitized fixed event label (e.g. from PPTP RADIUS).
 func (m *Monitor) RecordEvent(label, id string) {
 	m.mu.Lock()
@@ -201,6 +208,12 @@ func (m *Monitor) trackIKESecurity(msg, id string) {
 	}
 	if peer != "" {
 		m.security.Record(peer, "ikev2", reason, time.Time{})
+		m.mu.Lock()
+		cb := m.onIKEFail
+		m.mu.Unlock()
+		if cb != nil {
+			cb(peer, reason)
+		}
 	}
 }
 

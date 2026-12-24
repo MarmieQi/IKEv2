@@ -22,6 +22,10 @@ for (const button of document.querySelectorAll('[data-close]')) {
   button.addEventListener('click', () => button.closest('dialog').close());
 }
 
+for (const form of document.querySelectorAll('form[data-auto-submit]')) {
+  form.addEventListener('change', () => form.submit());
+}
+
 const restartButton = document.getElementById('restart-settings');
 if (restartButton) {
   const status = document.getElementById('restart-status');
