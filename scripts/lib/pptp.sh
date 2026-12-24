@@ -7,6 +7,7 @@ PPTP_CONF_FILE="${PPTP_CONF_FILE:-/etc/pptpd.conf}"
 PPTP_OPTIONS_FILE="${PPTP_OPTIONS_FILE:-/etc/ppp/options.pptpd}"
 PPTP_IP_UP_HOOK="${PPTP_IP_UP_HOOK:-/etc/ppp/ip-up.d/99-ikev2-manager}"
 PPTP_IP_DOWN_HOOK="${PPTP_IP_DOWN_HOOK:-/etc/ppp/ip-down.d/99-ikev2-manager}"
+PPTP_STRONGSWAN_IGNORE_FILE="${PPTP_STRONGSWAN_IGNORE_FILE:-/etc/strongswan.d/ikev2-pptp-ignore.conf}"
 
 pptp_preflight() {
     command -v pptpd >/dev/null 2>&1 || { echo '错误: 镜像缺少 pptpd' >&2; return 1; }
@@ -137,6 +138,16 @@ EOF
     else
         rm -f "$PPTP_IP_UP_HOOK" "$PPTP_IP_DOWN_HOOK"
     fi
+
+    # strongSwan interfaces_ignore requires explicit names (no wildcards).
+    # Ignoring ppp0..ppp63 prevents PPTP churn from triggering MOBIKE updates on IKEv2 clients.
+    local ignore_list='' i
+    for ((i=0; i<64; i++)); do
+        ignore_list+="${ignore_list:+, }ppp$i"
+    done
+    mkdir -p "$(dirname "$PPTP_STRONGSWAN_IGNORE_FILE")"
+    printf 'charon {\n    interfaces_ignore = %s\n}\n' "$ignore_list" > "$PPTP_STRONGSWAN_IGNORE_FILE"
+    chmod 644 "$PPTP_STRONGSWAN_IGNORE_FILE"
 )
 
 pptp_wait_ready() {
@@ -161,6 +172,8 @@ pptp_stop() {
         wait "$pid" 2>/dev/null || true
     fi
     pkill -TERM -f "pppd.*options\.pptpd" 2>/dev/null || true
+    printf '%s\n' 'add table ip ikev2_pptp_guard' 'delete table ip ikev2_pptp_guard' | nft -f - 2>/dev/null || true
     rm -f "$PPTP_RADIUS_SECRET_FILE" "$PPTP_RADIUS_CONFIG_FILE" "$PPTP_RADIUS_SERVERS_FILE" \
-        /run/pptp-radius.seq /run/pptp-port-id-map "$PPTP_IP_UP_HOOK" "$PPTP_IP_DOWN_HOOK"
+        /run/pptp-radius.seq /run/pptp-port-id-map "$PPTP_IP_UP_HOOK" "$PPTP_IP_DOWN_HOOK" \
+        "$PPTP_STRONGSWAN_IGNORE_FILE"
 }

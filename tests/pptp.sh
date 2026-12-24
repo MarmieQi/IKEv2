@@ -51,6 +51,7 @@ PPTP_CONF_FILE="$tmp/pptpd.conf"
 PPTP_OPTIONS_FILE="$tmp/options.pptpd"
 PPTP_IP_UP_HOOK="$tmp/ip-up"
 PPTP_IP_DOWN_HOOK="$tmp/ip-down"
+PPTP_STRONGSWAN_IGNORE_FILE="$tmp/ikev2-pptp-ignore.conf"
 cfg[pptp_local_ip]=192.168.0.10
 pptp_prepare_config cfg managed
 grep -q '^delegate$' "$PPTP_CONF_FILE"
@@ -59,5 +60,6 @@ grep -q '^require-mschap-v2$' "$PPTP_OPTIONS_FILE"
 grep -q '^require-mppe-128$' "$PPTP_OPTIONS_FILE"
 grep -q '^proxyarp$' "$PPTP_OPTIONS_FILE"
 grep -q '^plugin radius.so$' "$PPTP_OPTIONS_FILE"
+grep -q 'interfaces_ignore = ppp0, ppp1' "$PPTP_STRONGSWAN_IGNORE_FILE"
 [[ -x "$PPTP_IP_UP_HOOK" && -x "$PPTP_IP_DOWN_HOOK" ]]
 echo 'PASS: tests/pptp.sh'

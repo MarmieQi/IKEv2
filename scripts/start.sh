@@ -104,6 +104,8 @@ if [[ "${CONFIG[pptp_enabled]}" == true ]]; then
         CONFIG[pptp_proxyarp_iface]="$(proxyarp_gateway_direct_iface "${CONFIG[gateway]}" 2>/dev/null || true)"
     fi
     pptp_prepare_config CONFIG "$ACCOUNT_MODE"
+else
+    rm -f "$PPTP_STRONGSWAN_IGNORE_FILE"
 fi
 
 for module in xfrm_user xfrm_interface esp4 esp6 xfrm_algo; do modprobe "$module" || true; done

@@ -2,10 +2,12 @@ package pptp
 
 import (
 	"context"
+	"log"
 	"net/netip"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"ikev2/manager/internal/policy"
 	"ikev2/manager/internal/store"
@@ -22,13 +24,14 @@ type activeSession struct {
 }
 
 type Options struct {
-	ListenAddr string
-	Secret     string
-	Pool       string
-	Mode       string
-	Accounts   []store.Account
-	Admit      func(name, protocol, sessionID string) error
-	OnEvent    func(label, id string)
+	ListenAddr   string
+	Secret       string
+	Pool         string
+	Mode         string
+	Accounts     []store.Account
+	Admit        func(name, protocol, sessionID string) error
+	OnEvent      func(label, id string)
+	EnableGuard  bool
 }
 
 // Gateway implements vpn.Gateway for PPTP (pptpd + pppd via loopback RADIUS).
@@ -37,6 +40,7 @@ type Gateway struct {
 	accounts    map[string]store.Account
 	sessions    map[string]*activeSession // keyed by IPv4 address
 	ipam        *IPAM
+	guard       *AuthGuard
 	admit       func(name, protocol, sessionID string) error
 	onEvent     func(label, id string)
 	radius      *RadiusServer
@@ -68,6 +72,16 @@ func Start(opts Options) (*Gateway, error) {
 		readTraffic: readInterfaceTraffic,
 		checkIface:  interfaceExists,
 	}
+	if opts.EnableGuard {
+		guard := NewAuthGuard()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := guard.InitKernel(ctx); err != nil {
+			log.Printf("PPTP 防爆破内核表初始化失败，仅启用内存限流: %v", err)
+			guard.program = nil
+		}
+		cancel()
+		g.guard = guard
+	}
 	radius, err := StartRadius(opts.ListenAddr, opts.Secret, g.authenticate)
 	if err != nil {
 		return nil, err
@@ -97,18 +111,24 @@ func (g *Gateway) emit(label, id string) {
 }
 
 func (g *Gateway) authenticate(req authRequest) authDecision {
+	if g.guard != nil && g.guard.IsBanned(req.Peer) {
+		return authDecision{Accepted: false, RejectReason: "E=691 R=0"}
+	}
 	key := strings.ToLower(req.Username)
 	g.mu.Lock()
 	account, exists := g.accounts[key]
 	g.mu.Unlock()
 	if !exists || !account.Enabled {
-		g.emit("PPTP 认证失败", req.Peer)
+		g.recordAuthFailure(req.Peer)
 		return authDecision{Accepted: false, RejectReason: "E=691 R=0"}
 	}
 	res, err := VerifyMSCHAPv2(req.Username, account.Hash, req.AuthChallenge, req.PeerChallenge, req.NTResponse)
 	if err != nil {
-		g.emit("PPTP 认证失败", req.Peer)
+		g.recordAuthFailure(req.Peer)
 		return authDecision{Accepted: false, RejectReason: "E=691 R=0"}
+	}
+	if g.guard != nil {
+		g.guard.RecordSuccess(req.Peer)
 	}
 	ip, err := g.ipam.Allocate(account.Name)
 	if err != nil {
@@ -130,6 +150,15 @@ func (g *Gateway) authenticate(req authRequest) authDecision {
 		SendKey:      res.SendKey,
 		RecvKey:      res.RecvKey,
 	}
+}
+
+func (g *Gateway) recordAuthFailure(peer string) {
+	if g.guard != nil && g.guard.RecordFailure(peer) {
+		log.Printf("PPTP 防爆破: 已临时拦截高频失败来源 %s (%v)", peer, guardBanDuration)
+		g.emit("PPTP 防爆破拦截", "")
+		return
+	}
+	g.emit("PPTP 认证失败", "")
 }
 
 func (g *Gateway) HandleSessionEvent(ev policy.SessionEvent) {
