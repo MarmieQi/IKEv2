@@ -3,10 +3,18 @@ package store
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 )
 
-const maxAuditLogs = 2000
+const (
+	maxAuditLogs        = 2000
+	auditPruneInterval  = 100
+	auditKeyCooldown    = 1 * time.Minute
+	auditGlobalWindow   = 1 * time.Minute
+	auditGlobalMaxBurst = 30
+	auditThrottleMaxKey = 1024
+)
 
 type AuditEntry struct {
 	ID        int64
@@ -31,12 +39,70 @@ func (s *Store) AddAuditLog(ctx context.Context, entry AuditEntry) error {
 	); err != nil {
 		return err
 	}
-	// Keep only the latest maxAuditLogs rows so brute-force or long uptime never bloats disk.
+	// Prune periodically (every 100 writes) to avoid doubling SQLite write IOPS.
+	if s.auditWrites.Add(1)%auditPruneInterval != 0 {
+		return nil
+	}
 	_, err := s.db.ExecContext(ctx,
 		`DELETE FROM audit_logs WHERE id <= (SELECT id FROM audit_logs ORDER BY id DESC LIMIT 1 OFFSET ?)`,
 		maxAuditLogs-1,
 	)
 	return err
+}
+
+// AuditThrottle bounds noisy failure audit writes per (module, ip, reason) key
+// and globally per minute so high-rate scans cannot thrash disk I/O.
+type AuditThrottle struct {
+	mu      sync.Mutex
+	seen    map[string]time.Time
+	global  []time.Time
+	now     func() time.Time
+}
+
+func NewAuditThrottle() *AuditThrottle {
+	return &AuditThrottle{
+		seen: make(map[string]time.Time),
+		now:  time.Now,
+	}
+}
+
+func (t *AuditThrottle) Allow(key string) bool {
+	if t == nil {
+		return true
+	}
+	now := t.now()
+	cutoff := now.Add(-auditGlobalWindow)
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if last, ok := t.seen[key]; ok && now.Sub(last) < auditKeyCooldown {
+		return false
+	}
+	n := 0
+	for _, ts := range t.global {
+		if ts.After(cutoff) {
+			t.global[n] = ts
+			n++
+		}
+	}
+	t.global = t.global[:n]
+	if len(t.global) >= auditGlobalMaxBurst {
+		return false
+	}
+	if len(t.seen) >= auditThrottleMaxKey {
+		for k, ts := range t.seen {
+			if now.Sub(ts) >= auditKeyCooldown {
+				delete(t.seen, k)
+			}
+		}
+		if len(t.seen) >= auditThrottleMaxKey {
+			t.seen = make(map[string]time.Time)
+		}
+	}
+	t.seen[key] = now
+	t.global = append(t.global, now)
+	return true
 }
 
 func (s *Store) ListAuditLogs(ctx context.Context, level, module string, limit, offset int) ([]AuditEntry, int, error) {

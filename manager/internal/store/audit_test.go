@@ -41,3 +41,32 @@ func TestAuditLogsFilterAndPagination(t *testing.T) {
 		t.Fatalf("unexpected level+module filter: total=%d items=%+v err=%v", bTotal, blocked, err)
 	}
 }
+
+func TestAuditThrottlePerKeyAndGlobalCap(t *testing.T) {
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	th := NewAuditThrottle()
+	th.now = func() time.Time { return now }
+
+	// Same IP+reason allowed once per minute.
+	if !th.Allow("ikev2|1.2.3.4|IKE 协议/配置不匹配") {
+		t.Fatal("first write should be allowed")
+	}
+	if th.Allow("ikev2|1.2.3.4|IKE 协议/配置不匹配") {
+		t.Fatal("duplicate write within cooldown should be suppressed")
+	}
+	now = now.Add(auditKeyCooldown + time.Second)
+	if !th.Allow("ikev2|1.2.3.4|IKE 协议/配置不匹配") {
+		t.Fatal("write after cooldown should be allowed")
+	}
+
+	// Global cap prevents botnet spray from thrashing disk.
+	allowed := 1 // already used 1 slot in the new window
+	for i := 0; i < auditGlobalMaxBurst+10; i++ {
+		if th.Allow("ikev2|10.0.0." + string(rune('a'+i%26)) + "|" + string(rune('0'+i/26))) {
+			allowed++
+		}
+	}
+	if allowed != auditGlobalMaxBurst {
+		t.Fatalf("expected global cap %d, allowed %d", auditGlobalMaxBurst, allowed)
+	}
+}

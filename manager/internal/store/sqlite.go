@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"sync/atomic"
 
 	_ "modernc.org/sqlite"
 )
@@ -26,7 +27,10 @@ type Limits struct {
 	DownloadMbps int
 }
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db          *sql.DB
+	auditWrites atomic.Uint64
+}
 
 const schema = `
 CREATE TABLE IF NOT EXISTS accounts (

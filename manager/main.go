@@ -122,6 +122,7 @@ func run(args []string) error {
 	monitor := diagnostics.Start(monitorCtx, gateway.Socket)
 	monitor.SetPPTPEnabled(pptpEnabled)
 
+	auditThrottle := store.NewAuditThrottle()
 	writeAudit := func(level, module, actor, message string) {
 		aCtx, aCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer aCancel()
@@ -130,7 +131,9 @@ func run(args []string) error {
 		})
 	}
 	monitor.SetOnIKEFailure(func(ip, reason string) {
-		writeAudit("警告", "IKEv2", "system", reason+" IP:"+ip)
+		if auditThrottle.Allow("ikev2|" + ip + "|" + reason) {
+			writeAudit("警告", "IKEv2", "system", reason+" IP:"+ip)
+		}
 	})
 	var pptpGW *pptp.Gateway
 	var unbanPPTP func(string) error
@@ -149,11 +152,13 @@ func run(args []string) error {
 			OnEvent:    monitor.RecordEvent,
 			OnSecurity: func(ip, protocol, reason string, bannedUntil time.Time) {
 				monitor.RecordSecurity(ip, protocol, reason, bannedUntil)
-				level := "警告"
 				if !bannedUntil.IsZero() {
-					level = "拦截"
+					writeAudit("拦截", "PPTP", "system", reason+" IP:"+ip)
+					return
 				}
-				writeAudit(level, "PPTP", "system", reason+" IP:"+ip)
+				if auditThrottle.Allow("pptp|" + ip + "|" + reason) {
+					writeAudit("警告", "PPTP", "system", reason+" IP:"+ip)
+				}
 			},
 			EnableGuard: true,
 		})
