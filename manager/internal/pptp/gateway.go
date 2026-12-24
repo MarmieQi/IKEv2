@@ -24,14 +24,15 @@ type activeSession struct {
 }
 
 type Options struct {
-	ListenAddr   string
-	Secret       string
-	Pool         string
-	Mode         string
-	Accounts     []store.Account
-	Admit        func(name, protocol, sessionID string) error
-	OnEvent      func(label, id string)
-	EnableGuard  bool
+	ListenAddr  string
+	Secret      string
+	Pool        string
+	Mode        string
+	Accounts    []store.Account
+	Admit       func(name, protocol, sessionID string) error
+	OnEvent     func(label, id string)
+	OnSecurity  func(ip, protocol, reason string, bannedUntil time.Time)
+	EnableGuard bool
 }
 
 // Gateway implements vpn.Gateway for PPTP (pptpd + pppd via loopback RADIUS).
@@ -43,6 +44,7 @@ type Gateway struct {
 	guard       *AuthGuard
 	admit       func(name, protocol, sessionID string) error
 	onEvent     func(label, id string)
+	onSecurity  func(ip, protocol, reason string, bannedUntil time.Time)
 	radius      *RadiusServer
 	killPID     func(int) error
 	readTraffic func(string) (uint64, uint64, bool)
@@ -68,6 +70,7 @@ func Start(opts Options) (*Gateway, error) {
 		ipam:        ipam,
 		admit:       opts.Admit,
 		onEvent:     opts.OnEvent,
+		onSecurity:  opts.OnSecurity,
 		killPID:     terminatePID,
 		readTraffic: readInterfaceTraffic,
 		checkIface:  interfaceExists,
@@ -152,13 +155,26 @@ func (g *Gateway) authenticate(req authRequest) authDecision {
 	}
 }
 
+func (g *Gateway) Unban(ip string) error {
+	if g == nil || g.guard == nil {
+		return nil
+	}
+	return g.guard.Unban(ip)
+}
+
 func (g *Gateway) recordAuthFailure(peer string) {
 	if g.guard != nil && g.guard.RecordFailure(peer) {
 		log.Printf("PPTP 防爆破: 已临时拦截高频失败来源 %s (%v)", peer, guardBanDuration)
 		g.emit("PPTP 防爆破拦截", "")
+		if g.onSecurity != nil {
+			g.onSecurity(peer, "pptp", "PPTP 防爆破封禁", time.Now().Add(guardBanDuration))
+		}
 		return
 	}
 	g.emit("PPTP 认证失败", "")
+	if g.onSecurity != nil {
+		g.onSecurity(peer, "pptp", "PPTP 认证失败", time.Time{})
+	}
 }
 
 func (g *Gateway) HandleSessionEvent(ev policy.SessionEvent) {

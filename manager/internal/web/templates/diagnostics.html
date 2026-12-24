@@ -24,6 +24,28 @@
 <div class="metric"><span>IKE 换钥 · 主动 / 响应</span><strong>{{.RekeyLocal}} / {{.RekeyPeer}}</strong><small>CHILD SA 换钥 {{.RekeyChild}}</small></div>
 </div><p>协议计数来自 charon counters，按消息或换钥事件累计，不能直接换算为登录成功率。</p>
 {{else}}<p role="status">协议计数不可用，请检查 counters 插件和 VICI。</p>{{end}}
+<section class="panel"><header><h2>安全与失败统计</h2>
+<p>按来源 IP 汇总认证失败、协议拒绝与防爆破拦截记录（内存中最多保留 200 个最近异常 IP，不记录密码或原始日志，重启后清零）。</p></header>
+<div class="metrics">
+<div class="metric"><span>累计失败尝试</span><strong>{{.Security.TotalFailures}}</strong><small>IKEv2 + PPTP</small></div>
+<div class="metric"><span>异常来源 IP</span><strong>{{.Security.UniqueIPs}}</strong><small>最近活跃统计</small></div>
+<div class="metric"><span>当前封禁中</span><strong>{{.Security.ActiveBans}}</strong><small>15 分钟自动解封</small></div>
+</div>
+<div class="table-scroll"><table>
+<thead><tr><th>来源 IP</th><th>协议</th><th>失败次数</th><th>最近原因</th><th>状态</th><th>最近时间 UTC</th>{{if .Security.CanUnban}}<th class="actions">操作</th>{{end}}</tr></thead>
+<tbody>{{range .Security.Peers}}
+<tr>
+  <td class="mono" data-label="来源 IP"><strong>{{.IP}}</strong></td>
+  <td data-label="协议"><span class="pill">{{.Protocol}}</span></td>
+  <td class="number" data-label="失败次数">{{.Failures}}</td>
+  <td data-label="最近原因">{{.LastReason}}</td>
+  <td data-label="状态">{{if .Banned}}<span class="pill waiting"><i></i>封禁中 · 剩 {{.BanRemaining}}</span>{{else}}<span class="pill"><i></i>观察中</span>{{end}}</td>
+  <td class="mono" data-label="最近时间 UTC">{{.LastSeen}}</td>
+  {{if $.Security.CanUnban}}<td class="actions">{{if .Banned}}<form method="post" action="/diagnostics/unban"><input type="hidden" name="ip" value="{{.IP}}"><button class="text-button">解封</button></form>{{else}}—{{end}}</td>{{end}}
+</tr>
+{{else}}<tr><td colspan="{{if .Security.CanUnban}}7{{else}}6{{end}}" class="empty">暂无异常连接或失败记录。</td></tr>{{end}}</tbody>
+</table></div>
+</section>
 <section class="panel"><header><h2>握手事件</h2>
 <p>拨号前后各刷新一次，对比主机累计包数。UDP 4500 总数包含业务流量和保活。生成响应后仍可能丢包。</p>
 {{if not .Online}}<p role="status">当前未接入握手日志，事件可能缺失。</p>{{end}}

@@ -18,6 +18,8 @@ type Monitor struct {
 	online      bool
 	events      []Event
 	counts      map[string]uint64
+	ikePeers    map[string]string // ikesa-uniqueid -> peer IP
+	security    *SecurityTracker
 }
 type Snapshot struct {
 	Online      bool
@@ -27,10 +29,16 @@ type Snapshot struct {
 	Packets     map[string]uint64
 	Health      *Health
 	Protocol    *Protocol
+	Security    SecuritySnapshot
 }
 
 func Start(ctx context.Context, socket string) *Monitor {
-	m := &Monitor{socket: socket, counts: make(map[string]uint64)}
+	m := &Monitor{
+		socket:   socket,
+		counts:   make(map[string]uint64),
+		ikePeers: make(map[string]string),
+		security: NewSecurityTracker(),
+	}
 	go func() {
 		for ctx.Err() == nil {
 			m.listen(ctx, socket)
@@ -42,6 +50,17 @@ func Start(ctx context.Context, socket string) *Monitor {
 		}
 	}()
 	return m
+}
+
+// NewPreviewMonitor creates an offline monitor suitable for local UI preview.
+func NewPreviewMonitor() *Monitor {
+	return &Monitor{
+		online:      true,
+		pptpEnabled: true,
+		counts:      make(map[string]uint64),
+		ikePeers:    make(map[string]string),
+		security:    NewSecurityTracker(),
+	}
 }
 func (m *Monitor) listen(ctx context.Context, socket string) {
 	s, err := vici.NewSession(vici.WithSocketPath(socket))
@@ -74,6 +93,7 @@ func (m *Monitor) setOnline(v bool) { m.mu.Lock(); defer m.mu.Unlock(); m.online
 
 // Only retain fixed labels. Raw logs can contain account names or addresses.
 func (m *Monitor) record(msg, id string) {
+	m.trackIKESecurity(msg, id)
 	for _, rule := range []struct{ pattern, label string }{
 		{"parsed IKE_SA_INIT request", "收到初始请求"},
 		{"parsed IKE_AUTH request", "收到认证请求"},
@@ -120,12 +140,86 @@ func (m *Monitor) RecordEvent(label, id string) {
 	m.events[0] = Event{time.Now().UTC().Format("15:04:05"), label, id}
 }
 
+func (m *Monitor) RecordSecurity(ip, protocol, reason string, bannedUntil time.Time) {
+	if m == nil {
+		return
+	}
+	if m.security == nil {
+		m.mu.Lock()
+		if m.security == nil {
+			m.security = NewSecurityTracker()
+		}
+		m.mu.Unlock()
+	}
+	m.security.Record(ip, protocol, reason, bannedUntil)
+}
+
+func (m *Monitor) ClearBan(ip string) {
+	if m != nil && m.security != nil {
+		m.security.ClearBan(ip)
+	}
+}
+
+func (m *Monitor) trackIKESecurity(msg, id string) {
+	if m.security == nil {
+		return
+	}
+	if ip, ok := strings.CutSuffix(msg, " is initiating an IKE_SA"); ok && id != "" {
+		m.mu.Lock()
+		if len(m.ikePeers) >= 512 {
+			m.ikePeers = make(map[string]string)
+		}
+		m.ikePeers[id] = strings.TrimSpace(ip)
+		m.mu.Unlock()
+		return
+	}
+	var peer, reason string
+	switch {
+	case strings.Contains(msg, "deleting half open IKE_SA with "):
+		if _, after, ok := strings.Cut(msg, "deleting half open IKE_SA with "); ok {
+			peer, _, _ = strings.Cut(after, " ")
+			reason = "IKE 半连接超时"
+		}
+	case strings.Contains(msg, "no IKE config found for "):
+		if _, after, ok := strings.Cut(msg, "..."); ok {
+			peer, _, _ = strings.Cut(after, ",")
+			reason = "IKE 协议/配置不匹配"
+		}
+	case strings.Contains(msg, "received proposals unacceptable") || strings.Contains(msg, "no proposal chosen"):
+		reason = "IKE 算法协商失败"
+	case strings.Contains(msg, "AUTHENTICATION_FAILED") || strings.Contains(msg, "EAP method failed"):
+		reason = "IKE 认证失败"
+	case strings.Contains(msg, "per-IP half-open IKE_SA"):
+		reason = "IKE 同 IP 达到上限"
+	default:
+		return
+	}
+	if peer == "" && id != "" {
+		m.mu.Lock()
+		peer = m.ikePeers[id]
+		m.mu.Unlock()
+	}
+	if peer != "" {
+		m.security.Record(peer, "ikev2", reason, time.Time{})
+	}
+}
+
 func (m *Monitor) Snapshot(ctx context.Context) Snapshot {
-	packets := readCounters(ctx)
-	health, protocol := readDaemon(ctx, m.socket)
+	var packets map[string]uint64
+	var health *Health
+	var protocol *Protocol
+	if m.socket != "" {
+		packets = readCounters(ctx)
+		health, protocol = readDaemon(ctx, m.socket)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := Snapshot{Online: m.online, PPTPEnabled: m.pptpEnabled, Recent: append([]Event(nil), m.events...), Counts: make(map[string]uint64), Packets: packets, Health: health, Protocol: protocol}
+	out := Snapshot{
+		Online: m.online, PPTPEnabled: m.pptpEnabled,
+		Recent: append([]Event(nil), m.events...), Counts: make(map[string]uint64),
+		Packets: packets, Health: health, Protocol: protocol,
+		Security: m.security.Snapshot(false),
+	}
 	for k, v := range m.counts {
 		out.Counts[k] = v
 	}

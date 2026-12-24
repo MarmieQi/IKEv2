@@ -122,6 +122,7 @@ func run(args []string) error {
 	monitor := diagnostics.Start(monitorCtx, gateway.Socket)
 	monitor.SetPPTPEnabled(pptpEnabled)
 
+	var unbanPPTP func(string) error
 	if pptpEnabled {
 		secretBytes, err := os.ReadFile("/run/pptp-radius.secret")
 		if err != nil {
@@ -135,12 +136,14 @@ func run(args []string) error {
 			Accounts:    items,
 			Admit:       controller.Admit,
 			OnEvent:     monitor.RecordEvent,
+			OnSecurity:  monitor.RecordSecurity,
 			EnableGuard: true,
 		})
 		if err != nil {
 			return fmt.Errorf("启动 PPTP 认证服务: %w", err)
 		}
 		defer pptpGW.Close()
+		unbanPPTP = pptpGW.Unban
 		controller.SetObserver(pptpGW.HandleSessionEvent)
 		controller.SetGateway(&vpn.MultiGateway{Backends: []vpn.Gateway{gateway, pptpGW}})
 	}
@@ -169,6 +172,7 @@ func run(args []string) error {
 		PasswordHash:       password,
 		ActiveSettings:     activeSettings,
 		ActivePreferredIPs: preferred,
+		UnbanPPTP:          unbanPPTP,
 	})
 }
 
@@ -393,10 +397,37 @@ func preview(ctx context.Context) error {
 	if err := db.AddTrafficDaily(ctx, demoTraffic); err != nil {
 		return err
 	}
+	previewMonitor := diagnostics.NewPreviewMonitor()
+	for i := 0; i < 5; i++ {
+		banUntil := time.Time{}
+		reason := "PPTP 认证失败"
+		if i == 4 {
+			banUntil = now.Add(14*time.Minute + 20*time.Second)
+			reason = "PPTP 防爆破封禁"
+		}
+		previewMonitor.RecordSecurity("203.0.113.77", "pptp", reason, banUntil)
+	}
+	for i := 0; i < 18; i++ {
+		previewMonitor.RecordSecurity("79.110.54.78", "ikev2", "IKE 协议/配置不匹配", time.Time{})
+	}
+	for i := 0; i < 7; i++ {
+		previewMonitor.RecordSecurity("167.99.239.171", "ikev2", "IKE 半连接超时", time.Time{})
+	}
+	for i := 0; i < 3; i++ {
+		previewMonitor.RecordSecurity("198.51.100.42", "pptp", "PPTP 认证失败", time.Time{})
+	}
+	previewMonitor.RecordEvent("PPTP 防爆破拦截", "")
+	previewMonitor.RecordEvent("PPTP 认证通过", "10.67.0.10")
+	previewMonitor.RecordEvent("IKE 会话建立", "1")
 	return serve(&web.Server{
-		Accounts: &accounts.Service{Store: db, VPN: gateway},
-		Traffic:  traffic.New(db, gateway),
-		Admin:    "admin", PasswordHash: password, Preview: true, ActiveSettings: active,
+		Diagnostics:    previewMonitor,
+		Accounts:       &accounts.Service{Store: db, VPN: gateway},
+		Traffic:        traffic.New(db, gateway),
+		Admin:          "admin",
+		PasswordHash:   password,
+		Preview:        true,
+		ActiveSettings: active,
+		UnbanPPTP:      func(string) error { return nil },
 	})
 }
 

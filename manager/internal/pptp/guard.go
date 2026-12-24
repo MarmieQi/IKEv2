@@ -69,6 +69,10 @@ func guardBanRule(ip netip.Addr) string {
 		guardTable, ip.String(), int(guardBanDuration.Seconds()))
 }
 
+func guardUnbanRule(ip netip.Addr) string {
+	return fmt.Sprintf("delete element ip %s banned { %s }\n", guardTable, ip.String())
+}
+
 func programNFT(ctx context.Context, rules string) error {
 	cmd := exec.CommandContext(ctx, "nft", "-f", "-")
 	cmd.Stdin = strings.NewReader(rules)
@@ -120,6 +124,27 @@ func (g *AuthGuard) RecordSuccess(peer string) {
 	delete(g.failures, ip)
 	delete(g.banned, ip)
 	g.mu.Unlock()
+}
+
+func (g *AuthGuard) Unban(peer string) error {
+	if g == nil {
+		return nil
+	}
+	ip, ok := parsePeerIP(peer)
+	if !ok {
+		return fmt.Errorf("无效的 IPv4 地址")
+	}
+	g.mu.Lock()
+	delete(g.failures, ip)
+	delete(g.banned, ip)
+	programFn := g.program
+	g.mu.Unlock()
+	if programFn != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = programFn(ctx, guardUnbanRule(ip))
+	}
+	return nil
 }
 
 func (g *AuthGuard) RecordFailure(peer string) bool {

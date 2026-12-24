@@ -39,6 +39,7 @@ type Server struct {
 	ActiveSettings     store.VPNSettings
 	ActivePreferredIPs map[string]string
 	RequestRestart     func()
+	UnbanPPTP          func(ip string) error
 	sessionMu          sync.Mutex
 	authStore          *authSessions
 	loginMu            sync.Mutex
@@ -87,9 +88,13 @@ func (s *Server) Handler() http.Handler {
 		data := page{Admin: s.Admin, Preview: s.Preview, Tab: "diagnostics"}
 		if s.Diagnostics != nil {
 			data.Diagnostics = s.Diagnostics.Snapshot(r.Context())
+			data.Diagnostics.Security.CanUnban = s.UnbanPPTP != nil
 		}
 		render(w, "dashboard.html", data)
 	})
+	if s.UnbanPPTP != nil {
+		admin.HandleFunc("POST /diagnostics/unban", s.unbanPPTP)
+	}
 	admin.HandleFunc("GET /traffic", s.trafficPage)
 	admin.HandleFunc("GET /traffic/data", s.trafficData)
 	admin.HandleFunc("GET /accounts/connections", s.connections)
@@ -109,6 +114,22 @@ func (s *Server) Handler() http.Handler {
 		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		guard.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) unbanPPTP(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "读取表单失败", http.StatusBadRequest)
+		return
+	}
+	ip := strings.TrimSpace(r.PostForm.Get("ip"))
+	if err := s.UnbanPPTP(ip); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if s.Diagnostics != nil {
+		s.Diagnostics.ClearBan(ip)
+	}
+	http.Redirect(w, r, "/diagnostics", http.StatusSeeOther)
 }
 
 func (s *Server) vpnSettings(w http.ResponseWriter, r *http.Request) {

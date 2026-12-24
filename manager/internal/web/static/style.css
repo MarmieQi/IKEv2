@@ -205,3 +205,4 @@ footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 23px; }
 .diagnostics .metric { grid-template-columns: minmax(0,1fr); gap: 8px; overflow-wrap: anywhere; }
 .diagnostics .metric small { color: var(--muted); }
 .diagnostics .metrics { grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); }
+.diagnostics .panel .metrics { padding: 16px 20px 0; margin-bottom: 12px; }
